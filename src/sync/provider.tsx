@@ -1,0 +1,296 @@
+import NetInfo from '@react-native-community/netinfo';
+import type { Session } from '@supabase/supabase-js';
+import { useSQLiteContext } from 'expo-sqlite';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
+
+import { CLOUD_ENABLED } from './config';
+import { getLocal, pendingCount, setLocal, syncOnce, wipeLocal } from './engine';
+import { notifyRemoteChange, onLocalChange } from './events';
+import { deleteLocalPhotoFiles, syncPhotos } from './photos';
+import { allExercises, setGymCatalog } from '@/data/exercises';
+import { syncCatalog } from '@/gym/catalog';
+import { deleteLocalGymMedia, prefetchGymMedia, pruneGymMedia } from '@/gym/media';
+import { cancelAllReminders } from '@/state/reminders';
+import { cloud, friendlyError, supabase, supabaseFiles, supabaseTransport } from './supabase';
+
+export type Membership = {
+  gym_id: string;
+  name: string;
+  role: 'member' | 'trainer' | 'owner';
+  member_code: string | null;
+  trainer_code: string | null;
+  display_name: string;
+} | null;
+
+type Status = {
+  state: 'off' | 'signed-out' | 'idle' | 'syncing' | 'offline' | 'error';
+  lastSyncAt: string | null;
+  pending: number;
+  error: string | null;
+};
+
+type Ctx = {
+  enabled: boolean;
+  session: Session | null;
+  status: Status;
+  membership: Membership;
+  displayName: string;
+  isStaff: boolean;
+  syncNow: () => Promise<void>;
+  signUp: (name: string, email: string, password: string) => Promise<void>;
+  signIn: (email: string, password: string) => Promise<void>;
+  signOut: () => Promise<void>;
+  resetDevice: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
+  refreshMembership: () => Promise<void>;
+  setMembership: (m: Membership) => void;
+};
+
+const SyncContext = createContext<Ctx | null>(null);
+
+const AFTER_CHANGE_MS = 5000; // subir 5 s después del último cambio (agrupa las series)
+const EVERY_MS = 10 * 60 * 1000; // y cada 10 minutos con la app abierta
+
+/**
+ * Sincronización automática: cada vez que hay internet (wifi o datos), al abrir la app,
+ * unos segundos después de cada cambio y cada 10 minutos. Si no hay señal, todo sigue
+ * funcionando en el celular y se sube cuando vuelva.
+ */
+export function SyncProvider({ children }: { children: ReactNode }) {
+  const db = useSQLiteContext();
+  const sb = supabase();
+  const [session, setSession] = useState<Session | null>(null);
+  const [status, setStatus] = useState<Status>({ state: CLOUD_ENABLED ? 'signed-out' : 'off', lastSyncAt: null, pending: 0, error: null });
+  const [membership, setMembership] = useState<Membership>(null);
+  const [displayName, setDisplayName] = useState('');
+  const running = useRef<Promise<void> | null>(null);
+  const again = useRef(false);
+  const online = useRef(true);
+  const sessionRef = useRef<Session | null>(null);
+  sessionRef.current = session;
+
+  // Estado guardado (para mostrar algo útil aunque no haya señal).
+  useEffect(() => {
+    (async () => {
+      const [last, m, name] = await Promise.all([getLocal(db, 'sync_last_at'), getLocal(db, 'sync_membership'), getLocal(db, 'sync_display_name')]);
+      setStatus((s) => ({ ...s, lastSyncAt: last }));
+      if (m) setMembership(JSON.parse(m));
+      if (name) setDisplayName(name);
+    })();
+  }, [db]);
+
+  const refreshMembership = useCallback(async () => {
+    if (!sessionRef.current) return;
+    try {
+      const m = await cloud.rpc<Membership>('my_gym');
+      setMembership(m);
+      if (m?.display_name) setDisplayName(m.display_name);
+      await setLocal(db, 'sync_membership', m ? JSON.stringify(m) : null);
+    } catch {
+      // sin señal: se queda con lo guardado
+    }
+  }, [db]);
+
+  // Biblioteca del gimnasio: cambios de videos, nombres y ejercicios ocultos o nuevos.
+  const refreshCatalog = useCallback(async () => {
+    const changed = await syncCatalog(db, (since) => cloud.rpc('gym_catalog', { p_since: since }));
+    if (changed) {
+      const keep = new Set<string>();
+      for (const e of allExercises()) if (e.video) [e.video.path, e.video.poster].forEach((p) => p && keep.add(p));
+      pruneGymMedia(keep);
+      notifyRemoteChange();
+    }
+    // Con wifi, deja listos los videos de los ejercicios de tus rutinas (sin gastar datos).
+    const net = await NetInfo.fetch();
+    if (net.type === 'wifi') {
+      const ids = await db.getAllAsync<{ exercise_id: string }>(
+        `SELECT DISTINCT re.exercise_id FROM routine_exercises re JOIN routines r ON r.id = re.routine_id
+         WHERE re.deleted_at IS NULL AND r.deleted_at IS NULL`,
+      );
+      prefetchGymMedia(ids.map((r) => r.exercise_id));
+    }
+  }, [db]);
+
+  const run = useCallback(async () => {
+    const s = sessionRef.current;
+    if (!s) return;
+    if (!online.current) {
+      setStatus((st) => ({ ...st, state: 'offline' }));
+      return;
+    }
+    setStatus((st) => ({ ...st, state: 'syncing', error: null }));
+    try {
+      await syncOnce(db, supabaseTransport, s.user.id);
+      await syncPhotos(db, supabaseFiles, s.user.id);
+      await refreshMembership();
+      await refreshCatalog();
+      const [last, name, pending] = await Promise.all([getLocal(db, 'sync_last_at'), getLocal(db, 'sync_display_name'), pendingCount(db)]);
+      if (name) setDisplayName(name);
+      setStatus({ state: 'idle', lastSyncAt: last, pending, error: null });
+    } catch (e) {
+      const pending = await pendingCount(db).catch(() => 0);
+      setStatus((st) => ({ ...st, state: 'error', pending, error: friendlyError(e) }));
+    }
+  }, [db, refreshMembership, refreshCatalog]);
+
+  // Una sola sincronización a la vez; si piden otra mientras corre, se repite al terminar.
+  const syncNow = useCallback(async () => {
+    if (running.current) {
+      again.current = true;
+      return running.current;
+    }
+    running.current = (async () => {
+      do {
+        again.current = false;
+        await run();
+      } while (again.current);
+    })().finally(() => {
+      running.current = null;
+    });
+    return running.current;
+  }, [run]);
+
+  // Sesión
+  useEffect(() => {
+    if (!sb) return;
+    sb.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data } = sb.auth.onAuthStateChange((_e, s) => setSession(s));
+    return () => data.subscription.unsubscribe();
+  }, [sb]);
+
+  useEffect(() => {
+    if (!CLOUD_ENABLED) return;
+    if (session) syncNow();
+    else setStatus((s) => ({ ...s, state: 'signed-out' }));
+  }, [session?.user.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Disparadores: internet que vuelve, app que se abre, cambios locales y cada 10 minutos.
+  useEffect(() => {
+    if (!CLOUD_ENABLED) return;
+    let debounce: ReturnType<typeof setTimeout> | null = null;
+    const unNet = NetInfo.addEventListener((st) => {
+      const now = !!st.isConnected && st.isInternetReachable !== false;
+      const cameBack = now && !online.current;
+      online.current = now;
+      if (cameBack) syncNow();
+      else if (!now) setStatus((s) => (s.state === 'signed-out' || s.state === 'off' ? s : { ...s, state: 'offline' }));
+    });
+    const unApp = AppState.addEventListener('change', (s) => {
+      if (s === 'active') syncNow();
+    });
+    const unLocal = onLocalChange(() => {
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(() => {
+        syncNow();
+      }, AFTER_CHANGE_MS);
+      pendingCount(db).then((pending) => setStatus((s) => ({ ...s, pending })));
+    });
+    const every = setInterval(() => {
+      if (AppState.currentState === 'active') syncNow();
+    }, EVERY_MS);
+    return () => {
+      unNet();
+      unApp.remove();
+      unLocal();
+      clearInterval(every);
+      if (debounce) clearTimeout(debounce);
+    };
+  }, [db, syncNow]);
+
+  const signUp = useCallback(
+    async (name: string, email: string, password: string) => {
+      if (!sb) throw new Error('La nube no está configurada');
+      const { data, error } = await sb.auth.signUp({ email: email.trim(), password, options: { data: { name: name.trim() } } });
+      if (error) throw new Error(friendlyError(error));
+      if (!data.session) throw new Error('Te enviamos un correo para confirmar la cuenta. Confírmala y luego inicia sesión.');
+      // La sesión queda lista ya mismo, para que la primera sincronización no espere a que se redibuje.
+      sessionRef.current = data.session;
+      setSession(data.session);
+      setDisplayName(name.trim());
+    },
+    [sb],
+  );
+
+  const signIn = useCallback(
+    async (email: string, password: string) => {
+      if (!sb) throw new Error('La nube no está configurada');
+      const { data, error } = await sb.auth.signInWithPassword({ email: email.trim(), password });
+      if (error) throw new Error(friendlyError(error));
+      sessionRef.current = data.session;
+      setSession(data.session);
+    },
+    [sb],
+  );
+
+  const signOut = useCallback(async () => {
+    if (!sb) return;
+    await syncNow().catch(() => {});
+    await sb.auth.signOut().catch(() => {});
+    deleteLocalPhotoFiles();
+    deleteLocalGymMedia();
+    await wipeLocal(db);
+    setGymCatalog(null);
+    setMembership(null);
+    setDisplayName('');
+    setStatus({ state: 'signed-out', lastSyncAt: null, pending: 0, error: null });
+  }, [db, sb, syncNow]);
+
+  /**
+   * Deja este celular como recién instalado. Con sesión: sube lo pendiente, cierra sesión y limpia
+   * (los datos siguen en la cuenta). Sin sesión: borra todo lo que hay en el celular.
+   */
+  const resetDevice = useCallback(async () => {
+    if (sessionRef.current) {
+      await signOut();
+    } else {
+      deleteLocalPhotoFiles();
+      deleteLocalGymMedia();
+      await wipeLocal(db);
+      setGymCatalog(null);
+      setMembership(null);
+      setDisplayName('');
+    }
+    await cancelAllReminders();
+  }, [db, signOut]);
+
+  /**
+   * Borra la cuenta y TODO lo de la persona en la nube (Ley 1581 de 2012). Primero sus fotos
+   * (Storage), luego la cuenta (el servidor borra en cascada) y al final deja el celular limpio.
+   */
+  const deleteAccount = useCallback(async () => {
+    const s = sessionRef.current;
+    if (!sb || !s) return;
+    const files = await db.getAllAsync<{ file: string }>('SELECT file FROM progress_photos');
+    const paths = files.map((f) => `${s.user.id}/${f.file}`);
+    for (let i = 0; i < paths.length; i += 100) {
+      const { error } = await sb.storage.from('fotos').remove(paths.slice(i, i + 100));
+      if (error) throw new Error(friendlyError(error));
+    }
+    await cloud.rpc('delete_my_account');
+    await sb.auth.signOut({ scope: 'local' }).catch(() => {});
+    deleteLocalPhotoFiles();
+    deleteLocalGymMedia();
+    await wipeLocal(db);
+    setGymCatalog(null);
+    setMembership(null);
+    setDisplayName('');
+    setStatus({ state: 'signed-out', lastSyncAt: null, pending: 0, error: null });
+    await cancelAllReminders();
+  }, [db, sb]);
+
+  const isStaff = membership?.role === 'trainer' || membership?.role === 'owner';
+
+  return (
+    <SyncContext.Provider
+      value={{ enabled: CLOUD_ENABLED, session, status, membership, displayName, isStaff, syncNow, signUp, signIn, signOut, resetDevice, deleteAccount, refreshMembership, setMembership }}>
+      {children}
+    </SyncContext.Provider>
+  );
+}
+
+export function useSync() {
+  const ctx = useContext(SyncContext);
+  if (!ctx) throw new Error('useSync fuera de SyncProvider');
+  return ctx;
+}

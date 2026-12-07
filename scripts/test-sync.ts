@@ -1,0 +1,188 @@
+// Prueba de la sincronización de punta a punta, sin celular:
+//   dos "celulares" (SQLite real) ↔ la base de la nube (Postgres real con el SQL de Supabase).
+//   npx tsx scripts/test-sync.ts
+/* eslint-disable @typescript-eslint/no-require-imports */
+import assert from 'node:assert/strict';
+
+import { FakeDb } from './harness';
+import { TestServer } from './pg-server';
+
+let passed = 0;
+async function test(name: string, fn: () => Promise<void>) {
+  await fn();
+  passed++;
+  console.log('✓', name);
+}
+
+async function main() {
+  const { migrate } = require('../src/db/schema');
+  const repo = require('../src/db/repo') as typeof import('../src/db/repo');
+  const progress = require('../src/db/progress') as typeof import('../src/db/progress');
+  const engine = require('../src/sync/engine') as typeof import('../src/sync/engine');
+  const { TEMPLATES } = require('../src/lib/templates') as typeof import('../src/lib/templates');
+
+  const server = await TestServer.start();
+  const transportFor = (uid: string): import('../src/sync/engine').Transport => ({
+    push: async (p) => {
+      await server.rpc(uid, 'sync_push', { p_changes: p });
+    },
+    pull: (since, limit) => server.rpc(uid, 'sync_pull', { p_since: since, p_limit: limit }),
+  });
+  const phone = async () => {
+    const db = new FakeDb() as never;
+    await migrate(db);
+    return db;
+  };
+
+  const ana = await server.signUp('ana@x.co', 'Ana');
+  const coach = await server.signUp('coach@x.co', 'Coach Juan');
+
+  // Celular A: Ana usó la app sin cuenta (fases 1–3) y ya tiene historial.
+  const A = await phone();
+  await repo.setSetting(A, 'experience', 'intermedio');
+  await repo.setSetting(A, 'unit', 'lb');
+  await repo.setSetting(A, 'weekly_goal', '4');
+  await repo.setSetting(A, 'onboarded', '1');
+  await repo.setSetting(A, 'rest', '{"endAt":1}'); // del aparato: no viaja
+  await repo.addTemplate(A, TEMPLATES.find((t) => t.key === 'torso-pierna')!);
+  const torso = (await repo.listRoutines(A))[0];
+  const w = await repo.startWorkout(A, torso.id);
+  let d = (await repo.getWorkout(A, w))!;
+  for (const s of d.exercises[0].sets) await repo.updateSet(A, s.id, { weightKg: 60, reps: 8, done: true });
+  await repo.finishWorkout(A, w);
+  await progress.addMeasurement(A, { weightKg: 75, waist_cm: 84, chest_cm: null, arm_cm: null, thigh_cm: null, hip_cm: null, neck_cm: null, body_fat: null });
+  await repo.setExerciseNote(A, '0025', 'Banco en 3');
+  await progress.syncAchievements(A, 4);
+
+  await test('Primer inicio de sesión: sube TODO lo que ya había en el celular', async () => {
+    assert.ok((await engine.pendingCount(A)) > 0);
+    const r = await engine.syncOnce(A, transportFor(ana), ana);
+    assert.ok(r.pushed > 10);
+    assert.equal(await engine.pendingCount(A), 0);
+  });
+
+  const B = await phone();
+  await test('Celular nuevo: inicia sesión y recupera todo (historial, rutinas, medidas, ajustes, logros)', async () => {
+    await engine.syncOnce(B, transportFor(ana), ana);
+    const hA = await repo.listHistory(A);
+    const hB = await repo.listHistory(B);
+    assert.deepEqual(hB.map((h) => [h.id, h.sets, h.volumeKg]), hA.map((h) => [h.id, h.sets, h.volumeKg]));
+    assert.deepEqual((await repo.listRoutines(B)).map((r) => r.name), ['Torso', 'Pierna']);
+    assert.equal((await progress.listMeasurements(B))[0].waist_cm, 84);
+    assert.equal(await repo.getExerciseNote(B, '0025'), 'Banco en 3');
+    const sB = await repo.getSettings(B);
+    assert.equal(sB.unit, 'lb');
+    assert.equal(sB.weeklyGoal, 4);
+    assert.equal(sB.onboarded, true);
+    assert.equal(await engine.getLocal(B, 'rest'), null, 'lo del aparato no viaja');
+    assert.deepEqual(Object.keys(await progress.unlockedAchievements(B)).sort(), Object.keys(await progress.unlockedAchievements(A)).sort());
+    assert.equal(await engine.pendingCount(B), 0, 'lo que bajó no se vuelve a subir');
+  });
+
+  await test('Lo que hago en un celular llega al otro', async () => {
+    const w2 = await repo.startWorkout(B, torso.id);
+    const d2 = (await repo.getWorkout(B, w2))!;
+    assert.equal(d2.exercises[0].sets[0].weightKg, 60, 'el celular B también prellena con la vez pasada');
+    for (const s of d2.exercises[0].sets) await repo.updateSet(B, s.id, { weightKg: 65, reps: 8, done: true });
+    await repo.finishWorkout(B, w2);
+    await repo.setSetting(B, 'weekly_goal', '5');
+    await engine.syncOnce(B, transportFor(ana), ana);
+    const r = await engine.syncOnce(A, transportFor(ana), ana);
+    assert.ok(r.pulled > 0);
+    assert.equal((await repo.listHistory(A)).length, 2);
+    assert.equal((await repo.getSettings(A)).weeklyGoal, 5);
+  });
+
+  await test('Si los dos editan lo mismo, gana el cambio más reciente', async () => {
+    const hid = (await repo.listHistory(A))[0].id;
+    const sid = (await repo.getWorkout(A, hid))!.exercises[0].sets[0].id;
+    await repo.updateSet(A, sid, { reps: 9 });
+    await new Promise((r) => setTimeout(r, 5));
+    await repo.updateSet(B, sid, { reps: 10 }); // más reciente
+    await engine.syncOnce(A, transportFor(ana), ana);
+    await engine.syncOnce(B, transportFor(ana), ana);
+    await engine.syncOnce(A, transportFor(ana), ana);
+    const repsA = (await repo.getWorkout(A, hid))!.exercises[0].sets[0].reps;
+    const repsB = (await repo.getWorkout(B, hid))!.exercises[0].sets[0].reps;
+    assert.equal(repsA, 10);
+    assert.equal(repsB, 10);
+  });
+
+  await test('Borrar en un celular borra en el otro', async () => {
+    const m = (await progress.listMeasurements(A))[0];
+    await progress.deleteMeasurement(A, m.id);
+    await engine.syncOnce(A, transportFor(ana), ana);
+    await engine.syncOnce(B, transportFor(ana), ana);
+    assert.equal((await progress.listMeasurements(B)).length, 0);
+  });
+
+  await test('Rutina del entrenador: llega al celular de Ana con sus reglas y se usan al entrenar', async () => {
+    const g = await server.rpc<{ member_code: string }>(coach, 'create_gym', { p_name: 'Gym La Estrella' });
+    await server.rpc(ana, 'join_gym', { p_code: g.member_code });
+    const rid = await server.rpc<string>(coach, 'trainer_save_routine', {
+      p_member: ana,
+      p_routine: { name: 'Fuerza A', note: 'Controla la bajada', exercises: [{ exercise_id: '0025', sets: 4, rep_min: 5, rep_max: 8, increment_kg: 2.27, rest_seconds: 150 }] },
+    });
+    await engine.syncOnce(A, transportFor(ana), ana);
+    const r = (await repo.getRoutine(A, rid))!;
+    assert.equal(r.assignedByName, 'Coach Juan');
+    assert.equal(r.note, 'Controla la bajada');
+    assert.equal(r.exercises[0].incrementKg, 2.27);
+    assert.equal(r.exercises[0].sets, 4);
+    const w3 = await repo.startWorkout(A, rid);
+    const d3 = (await repo.getWorkout(A, w3))!;
+    assert.equal(d3.exercises[0].restSeconds, 150);
+    assert.equal(d3.exercises[0].incrementKg, 2.27);
+    assert.equal(d3.exercises[0].sets.length, 4);
+    await repo.discardWorkout(A, w3);
+    // El entrenador la borra → desaparece del celular
+    await server.rpc(coach, 'trainer_delete_routine', { p_member: ana, p_routine_id: rid });
+    await engine.syncOnce(A, transportFor(ana), ana);
+    assert.equal(await repo.getRoutine(A, rid), null);
+  });
+
+  await test('El entrenador ve el progreso de Ana tal como entrenó', async () => {
+    const o = await server.rpc<{ name: string; last_28: number; weekly_goal: number; unit: string }[]>(coach, 'gym_overview');
+    const a = o.find((x) => x.name === 'Ana')!;
+    assert.equal(a.last_28, 2);
+    assert.equal(a.weekly_goal, 5);
+    assert.equal(a.unit, 'lb');
+  });
+
+  await test('Importar un respaldo con sesión iniciada sube todo otra vez', async () => {
+    const backup = require('../src/db/backup') as typeof import('../src/db/backup');
+    const b = await backup.exportData(A);
+    await backup.importData(A, b);
+    assert.ok((await engine.pendingCount(A)) >= 0);
+    const r = await engine.syncOnce(A, transportFor(ana), ana);
+    assert.ok(r.pushed > 10, 'la marca de importación fuerza subida completa');
+  });
+
+  await test('Celular nuevo: restaura aunque una rutina se haya editado después de sus ejercicios', async () => {
+    const id = await repo.createRoutine(A, 'Pierna vieja');
+    await repo.addRoutineExercises(A, id, [{ id: '0043' }, { id: '0032' }]);
+    await repo.renameRoutine(A, id, 'Pierna nueva'); // la rutina queda con un cambio MÁS reciente que sus ejercicios
+    await engine.syncOnce(A, transportFor(ana), ana);
+    const C = await phone();
+    await engine.syncOnce(C, transportFor(ana), ana);
+    const r = (await repo.getRoutine(C, id))!;
+    assert.equal(r.name, 'Pierna nueva');
+    assert.equal(r.exercises.length, 2);
+  });
+
+  await test('Cerrar sesión deja el celular limpio; al volver a entrar, todo regresa', async () => {
+    await engine.wipeLocal(A);
+    assert.equal((await repo.listHistory(A)).length, 0);
+    assert.equal((await repo.getSettings(A)).onboarded, false);
+    await engine.syncOnce(A, transportFor(ana), ana);
+    assert.equal((await repo.listHistory(A)).length, 2);
+    assert.equal((await repo.getSettings(A)).onboarded, true);
+  });
+
+  console.log(`\n${passed} pruebas de sincronización pasaron`);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

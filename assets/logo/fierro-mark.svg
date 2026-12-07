@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- Fierro: una F hecha con una barra cargada. Barra (tinta), dos discos (brasa), collarín (oro). -->
+  <rect x="28" y="18" width="12" height="64" rx="3" fill="#F2EEE8"/>
+  <rect x="42" y="18" width="34" height="14" rx="3" fill="#FF5A1F"/>
+  <rect x="42" y="36" width="24" height="12" rx="3" fill="#FF5A1F"/>
+  <rect x="42" y="52" width="8" height="7" rx="2" fill="#F4C430"/>
+</svg>

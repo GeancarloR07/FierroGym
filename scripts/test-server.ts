@@ -1,0 +1,363 @@
+// Prueba de la base de datos de la nube (el SQL que va a Supabase) con Postgres real:
+//   npx tsx scripts/test-server.ts
+import assert from 'node:assert/strict';
+import { TestServer } from './pg-server';
+
+const iso = (d = new Date()) => d.toISOString();
+let passed = 0;
+async function test(name: string, fn: () => Promise<void>) {
+  await fn();
+  passed++;
+  console.log('✓', name);
+}
+
+async function main() {
+  const s = await TestServer.start();
+  const ana = await s.signUp('ana@x.co', 'Ana');
+  const beto = await s.signUp('beto@x.co', 'Beto');
+  const coach = await s.signUp('coach@x.co', 'Coach Juan');
+  const otroCoach = await s.signUp('otro@x.co', 'Otro Coach');
+
+  type Pull = { rows: { t: string; rev: number; data: Record<string, unknown> }[]; rev: number; more: boolean; profile: { settings: Record<string, string>; display_name: string } | null };
+
+  await test('Sin sesión no se puede sincronizar', async () => {
+    await assert.rejects(s.rpc(null, 'sync_pull', { p_since: 0 }), /Inicia sesión/);
+  });
+
+  const t0 = iso(new Date(Date.now() - 60000));
+  const w1 = { id: 'w1', routine_id: null, name: 'Torso', started_at: t0, finished_at: t0, notes: null, created_at: t0, updated_at: t0, deleted_at: null };
+  const we1 = { id: 'we1', workout_id: 'w1', exercise_id: '0025', position: 0, rep_min: 6, rep_max: 10, rest_seconds: null, superset_group: null, increment_kg: null, progression: 'double', created_at: t0, updated_at: t0, deleted_at: null };
+  const set1 = { id: 's1', workout_exercise_id: 'we1', position: 0, type: 'normal', weight_kg: 80, reps: 8, rir: null, done: 1, done_at: t0, created_at: t0, updated_at: t0, deleted_at: null };
+
+  await test('Subir y bajar: lo de Ana vuelve igual', async () => {
+    await s.rpc(ana, 'sync_push', {
+      p_changes: {
+        tables: { workouts: [w1], workout_exercises: [we1], sets: [set1], achievements: [{ key: 'entrenos-1', unlocked_at: t0, updated_at: t0 }], exercise_notes: [{ exercise_id: '0025', note: 'Banco 3', updated_at: t0 }] },
+        settings: { unit: 'kg', weekly_goal: '3', experience: 'intermedio' },
+        settings_updated_at: t0,
+      },
+    });
+    const p = await s.rpc<Pull>(ana, 'sync_pull', { p_since: 0 });
+    assert.equal(p.rows.length, 5);
+    assert.deepEqual(p.rows.find((r) => r.t === 'sets')!.data, set1);
+    assert.equal(p.profile?.settings.weekly_goal, '3');
+    assert.equal(p.more, false);
+    const again = await s.rpc<Pull>(ana, 'sync_pull', { p_since: p.rev });
+    assert.equal(again.rows.length, 0, 'nada nuevo desde el cursor');
+    assert.equal(again.profile, null);
+  });
+
+  await test('Beto no ve nada de Ana, y no puede pisar sus filas', async () => {
+    const p = await s.rpc<Pull>(beto, 'sync_pull', { p_since: 0 });
+    assert.equal(p.rows.length, 0);
+    await s.rpc(beto, 'sync_push', { p_changes: { tables: { sets: [{ ...set1, weight_kg: 1, updated_at: iso() }] } } });
+    const a = await s.rpc<Pull>(ana, 'sync_pull', { p_since: 0 });
+    assert.equal(a.rows.find((r) => r.t === 'sets')!.data.weight_kg, 80, 'la fila de Ana sigue igual');
+  });
+
+  await test('Gana el cambio más reciente (updated_at)', async () => {
+    const newer = iso();
+    await s.rpc(ana, 'sync_push', { p_changes: { tables: { sets: [{ ...set1, reps: 9, updated_at: newer }] } } });
+    await s.rpc(ana, 'sync_push', { p_changes: { tables: { sets: [{ ...set1, reps: 7, updated_at: t0 }] } } });
+    const a = await s.rpc<Pull>(ana, 'sync_pull', { p_since: 0 });
+    assert.equal(a.rows.find((r) => r.t === 'sets')!.data.reps, 9);
+  });
+
+  await test('Paginación: baja de a pedazos sin perder filas', async () => {
+    const many = Array.from({ length: 23 }, (_, i) => ({ ...set1, id: `p${i}`, updated_at: iso() }));
+    await s.rpc(ana, 'sync_push', { p_changes: { tables: { sets: many } } });
+    let since = 0;
+    const seen = new Set<string>();
+    for (let k = 0; k < 20; k++) {
+      const p = await s.rpc<Pull>(ana, 'sync_pull', { p_since: since, p_limit: 5 });
+      p.rows.forEach((r) => seen.add(`${r.t}:${r.data.id ?? r.data.key ?? r.data.exercise_id}`));
+      since = p.rev;
+      if (!p.more) break;
+    }
+    assert.ok([...Array(23).keys()].every((i) => seen.has(`sets:p${i}`)));
+  });
+
+  let codes: { member_code: string; trainer_code: string; gym_id: string } = { member_code: '', trainer_code: '', gym_id: '' };
+  await test('Gimnasio: el dueño crea, entrenador y miembros se unen con su código', async () => {
+    const g = await s.rpc<{ member_code: string; trainer_code: string; gym_id: string; role: string }>(coach, 'create_gym', { p_name: 'Gym La Estrella' });
+    assert.equal(g.role, 'owner');
+    assert.match(g.member_code, /^[A-Z2-9]{6}$/);
+    assert.match(g.trainer_code, /^[A-Z2-9]{10}$/, 'el código de entrenadores es más largo');
+    codes = g;
+    const m = await s.rpc<{ role: string; member_code: string | null; trainer_code: string | null }>(ana, 'join_gym', { p_code: g.member_code.toLowerCase() });
+    assert.equal(m.role, 'member');
+    assert.equal(m.member_code, null, 'el miembro no ve códigos');
+    await s.rpc(beto, 'join_gym', { p_code: g.member_code });
+    assert.match((await s.rpc<{ error: string }>(ana, 'join_gym', { p_code: 'XXXXXX' })).error, /no existe/);
+    await assert.rejects(s.rpc(coach, 'create_gym', { p_name: 'Otro' }), /Ya perteneces/);
+    await s.rpc(otroCoach, 'create_gym', { p_name: 'Otro gym' });
+    await assert.rejects(s.rpc(coach, 'leave_gym'), /dueño no puede salir/);
+  });
+
+  await test('Panel: el entrenador ve a sus miembros; un miembro no', async () => {
+    const o = await s.rpc<{ name: string; this_week: number; last_workout_at: string | null; weekly_goal: number }[]>(coach, 'gym_overview');
+    assert.deepEqual(o.map((x) => x.name).sort(), ['Ana', 'Beto']);
+    const a = o.find((x) => x.name === 'Ana')!;
+    assert.equal(a.weekly_goal, 3);
+    assert.ok(a.last_workout_at);
+    await assert.rejects(s.rpc(ana, 'gym_overview'), /Solo para entrenadores/);
+    await assert.rejects(s.rpc(otroCoach, 'member_detail', { p_member: ana }), /Solo para entrenadores/);
+  });
+
+  await test('Récords y estancamiento calculados en el servidor', async () => {
+    // Beto: 6 sesiones de sentadilla; récord en la 2.ª, después se estanca 4 sesiones.
+    const kgs = [100, 110, 105, 105, 108, 106];
+    const tables: Record<string, unknown[]> = { workouts: [], workout_exercises: [], sets: [] };
+    kgs.forEach((kg, i) => {
+      const d = iso(new Date(Date.now() - (kgs.length - i) * 2 * 86400000));
+      (tables.workouts as unknown[]).push({ ...w1, id: `bw${i}`, name: 'Pierna', started_at: d, finished_at: d, created_at: d, updated_at: d });
+      (tables.workout_exercises as unknown[]).push({ ...we1, id: `bwe${i}`, workout_id: `bw${i}`, exercise_id: '0043', created_at: d, updated_at: d });
+      (tables.sets as unknown[]).push({ ...set1, id: `bs${i}`, workout_exercise_id: `bwe${i}`, weight_kg: kg, reps: 5, created_at: d, updated_at: d });
+    });
+    await s.rpc(beto, 'sync_push', { p_changes: { tables } });
+    const o = await s.rpc<{ name: string; stalled: string[]; records_14d: number }[]>(coach, 'gym_overview');
+    const b = o.find((x) => x.name === 'Beto')!;
+    assert.deepEqual(b.stalled, ['0043']);
+    assert.equal(b.records_14d, 1);
+    const d = await s.rpc<{ exercises: { exercise_id: string; stalled: boolean; sessions: number; trend: number[] }[]; workouts: unknown[] }>(coach, 'member_detail', { p_member: beto });
+    const sq = d.exercises.find((e) => e.exercise_id === '0043')!;
+    assert.equal(sq.stalled, true);
+    assert.equal(sq.sessions, 6);
+    assert.equal(sq.trend.length, 6);
+    assert.ok(Math.abs(sq.trend[0] - 100 * (1 + 5 / 30)) < 0.01, 'la tendencia va de la más vieja a la más nueva');
+    assert.equal(d.workouts.length, 6);
+  });
+
+  await test('El entrenador asigna una rutina y le llega a Ana al sincronizar', async () => {
+    const before = await s.rpc<Pull>(ana, 'sync_pull', { p_since: 0 });
+    const id = await s.rpc<string>(coach, 'trainer_save_routine', {
+      p_member: ana,
+      p_routine: {
+        name: 'Fuerza A',
+        note: 'Controla la bajada',
+        exercises: [
+          { exercise_id: '0025', sets: 4, rep_min: 5, rep_max: 8, increment_kg: 2.5 },
+          { exercise_id: '0334', sets: 3, rep_min: 12, rep_max: 15, increment_kg: 1, progression: 'none' },
+        ],
+      },
+    });
+    const p = await s.rpc<Pull>(ana, 'sync_pull', { p_since: before.rev });
+    const r = p.rows.find((x) => x.t === 'routines')!.data;
+    assert.equal(r.id, id);
+    assert.equal(r.assigned_by, coach);
+    assert.equal(r.assigned_by_name, 'Coach Juan');
+    assert.equal(r.note, 'Controla la bajada');
+    const ex = p.rows.filter((x) => x.t === 'routine_exercises').map((x) => x.data);
+    assert.equal(ex.length, 2);
+    assert.equal(ex.find((e) => e.exercise_id === '0334')!.progression, 'none');
+
+    // Edición: quita un ejercicio → en el celular queda borrado
+    const r2 = await s.rpc<{ routines: { id: string; exercises: { id: string; exercise_id: string }[] }[] }>(coach, 'member_detail', { p_member: ana });
+    const keep = r2.routines.find((x) => x.id === id)!.exercises.find((e) => e.exercise_id === '0025')!;
+    await s.rpc(coach, 'trainer_save_routine', { p_member: ana, p_routine: { id, name: 'Fuerza A', exercises: [{ id: keep.id, exercise_id: '0025', sets: 5, rep_min: 5, rep_max: 8 }] } });
+    const p2 = await s.rpc<Pull>(ana, 'sync_pull', { p_since: p.rev });
+    const gone = p2.rows.find((x) => x.t === 'routine_exercises' && x.data.exercise_id === '0334')!.data;
+    assert.ok(gone.deleted_at, 'el ejercicio quitado llega borrado');
+    assert.equal(p2.rows.find((x) => x.t === 'routine_exercises' && x.data.exercise_id === '0025')!.data.sets, 5);
+
+    await assert.rejects(s.rpc(otroCoach, 'trainer_save_routine', { p_member: ana, p_routine: { name: 'x', exercises: [] } }), /Solo para entrenadores/);
+    await assert.rejects(s.rpc(beto, 'trainer_save_routine', { p_member: ana, p_routine: { name: 'x', exercises: [] } }), /Solo para entrenadores/);
+    await s.rpc(coach, 'trainer_delete_routine', { p_member: ana, p_routine_id: id });
+    const p3 = await s.rpc<Pull>(ana, 'sync_pull', { p_since: p2.rev });
+    assert.ok(p3.rows.find((x) => x.t === 'routines')!.data.deleted_at);
+  });
+
+
+  // ─────────── Seguridad: los 15 ataques del video, aplicados a Fierro ───────────
+  const gymId = codes.gym_id;
+
+  await test('Ataque 1 (ID ajeno): nadie lee ni toca lo de otro, ni con el id exacto', async () => {
+    await assert.rejects(s.rpc(beto, 'member_detail', { p_member: ana }), /Solo para entrenadores/);
+    await assert.rejects(s.rpc(otroCoach, 'trainer_delete_routine', { p_member: ana, p_routine_id: 'x' }), /Solo para entrenadores/);
+    // Beto intenta sobrescribir el entreno de Ana con su id: no pasa nada.
+    await s.rpc(beto, 'sync_push', { p_changes: { tables: { workouts: [{ ...w1, name: 'HACKEADO', updated_at: iso() }] } } });
+    const r = await s.db.query<{ name: string; user_id: string }>(`select name, user_id from workouts where id = 'w1'`);
+    assert.equal(r.rows[0].name, 'Torso');
+    assert.equal(r.rows[0].user_id, ana);
+  });
+
+  await test('Ataque 2 (registrarse como admin): el rol nunca sale del registro', async () => {
+    const id = await s.signUp('pillo@x.co', 'Pillo');
+    await s.db.query(`update auth.users set raw_user_meta_data = '{"name":"Pillo","role":"owner","gym_id":"${gymId}"}' where id = $1`, [id]);
+    assert.equal(await s.rpc(id, 'my_gym'), null);
+    await assert.rejects(s.rpc(id, 'gym_overview'), /Solo para entrenadores/);
+    const largo = await s.signUp('largo@x.co', 'x'.repeat(5000));
+    const p = await s.db.query<{ n: number }>(`select char_length(display_name) as n from profiles where id = $1`, [largo]);
+    assert.equal(p.rows[0].n, 60, 'el nombre se recorta');
+  });
+
+  await test('Ataque 6 (confiar en el cliente): un miembro no puede falsificar una rutina "del entrenador" ni editar la suya', async () => {
+    const t = iso();
+    await s.rpc(beto, 'sync_push', {
+      p_changes: { tables: { routines: [{ id: 'falsa', name: 'Del profe', position: 0, assigned_by: coach, assigned_by_name: 'Coach Juan', note: 'confía', created_at: t, updated_at: t }] } },
+    });
+    const f = await s.db.query<{ assigned_by: string | null; note: string | null }>(`select assigned_by, note from routines where id = 'falsa'`);
+    assert.equal(f.rows[0].assigned_by, null);
+    assert.equal(f.rows[0].note, null);
+    const rid = await s.rpc<string>(coach, 'trainer_save_routine', { p_member: ana, p_routine: { name: 'Fuerza', exercises: [{ exercise_id: '0043', sets: 3, rep_min: 5, rep_max: 8 }] } });
+    const later = new Date(Date.now() + 60000).toISOString();
+    await s.rpc(ana, 'sync_push', {
+      p_changes: { tables: {
+        routines: [{ id: rid, name: 'Me la cambié', position: 0, created_at: later, updated_at: later }],
+        routine_exercises: [{ id: 'intrusa', routine_id: rid, exercise_id: '0001', position: 9, sets: 9, rep_min: 1, rep_max: 2, progression: 'double', created_at: later, updated_at: later }],
+      } },
+    });
+    const r = await s.db.query<{ name: string }>(`select name from routines where id = $1`, [rid]);
+    assert.equal(r.rows[0].name, 'Fuerza');
+    const n = await s.db.query<{ n: number }>(`select count(*)::int as n from routine_exercises where routine_id = $1`, [rid]);
+    assert.equal(n.rows[0].n, 1);
+  });
+
+  await test('Ataque 6 (valores imposibles): pesos, textos y ajustes se limpian; el panel no se cae', async () => {
+    const t = iso();
+    await s.rpc(beto, 'sync_push', {
+      p_changes: {
+        tables: { sets: [{ id: 'loco', workout_exercise_id: 'nada', position: 0, type: 'normal', weight_kg: 1e9, reps: -5, done: 1, created_at: t, updated_at: t }],
+                  exercise_notes: [{ exercise_id: '0025', note: 'z'.repeat(50000), updated_at: t }] },
+        settings: { weekly_goal: 'abc', unit: 'toneladas', experience: 'dios', onboarded: '1', inventado: 'x' },
+        settings_updated_at: t,
+      },
+    });
+    const st = await s.db.query<{ weight_kg: number; reps: number }>(`select weight_kg, reps from sets where id = 'loco'`);
+    assert.equal(st.rows[0].weight_kg, 1000);
+    assert.equal(st.rows[0].reps, 0);
+    const nt = await s.db.query<{ n: number }>(`select char_length(note) as n from exercise_notes where user_id = $1`, [beto]);
+    assert.equal(nt.rows[0].n, 1000);
+    const pr = await s.db.query<{ settings: Record<string, string> }>(`select settings from profiles where id = $1`, [beto]);
+    assert.deepEqual(pr.rows[0].settings, { onboarded: '1' });
+    await s.rpc(coach, 'gym_overview'); // no revienta
+    await assert.rejects(
+      s.rpc(beto, 'sync_push', { p_changes: { tables: { sets: Array.from({ length: 2001 }, (_, i) => ({ ...set1, id: `x${i}` })) } } }),
+      /Demasiadas filas/,
+    );
+  });
+
+  await test('Ataque 9 (fuerza bruta): 5 códigos malos y espera 15 minutos; queda registrado', async () => {
+    const intruso = await s.signUp('intruso@x.co', 'Intruso');
+    for (let i = 0; i < 5; i++) assert.match((await s.rpc<{ error: string }>(intruso, 'join_gym', { p_code: `MAL${i}AA` })).error, /no existe/);
+    const bloqueado = await s.rpc<{ error: string }>(intruso, 'join_gym', { p_code: codes.member_code });
+    assert.match(bloqueado.error, /Espera 15 minutos/, 'ni con el código bueno mientras está bloqueado');
+    const log = await s.db.query<{ n: number }>(`select count(*)::int as n from audit_log where user_id = $1 and action = 'join_failed'`, [intruso]);
+    assert.equal(log.rows[0].n, 5);
+    const c = await s.db.query<{ code: string }>(`select random_code(10) as code from generate_series(1, 200)`);
+    assert.equal(new Set(c.rows.map((x) => x.code)).size, 200, 'códigos distintos');
+    assert.ok(c.rows.every((x) => /^[A-HJ-NP-Z2-9]{10}$/.test(x.code)));
+  });
+
+  await test('Dueño: cambia códigos, asciende, saca gente y ve la actividad; nadie más puede', async () => {
+    const antes = codes.member_code;
+    const g = await s.rpc<{ member_code: string }>(coach, 'regenerate_code', { p_which: 'member' });
+    assert.notEqual(g.member_code, antes);
+    assert.match((await s.rpc<{ error: string }>(await s.signUp('tarde@x.co', 'Tarde'), 'join_gym', { p_code: antes })).error, /no existe/, 'el código viejo ya no sirve');
+    await assert.rejects(s.rpc(ana, 'regenerate_code', { p_which: 'member' }), /Solo para entrenadores/);
+    await s.rpc(coach, 'set_member_role', { p_user: beto, p_role: 'trainer' });
+    await assert.rejects(s.rpc(beto, 'remove_member', { p_user: coach }), /dueño/);
+    await assert.rejects(s.rpc(beto, 'set_member_role', { p_user: ana, p_role: 'trainer' }), /Solo el dueño/);
+    await assert.rejects(s.rpc(beto, 'gym_activity'), /Solo el dueño/);
+    await assert.rejects(s.rpc(otroCoach, 'remove_member', { p_user: ana }), /no está en tu gimnasio/);
+    await s.rpc(coach, 'member_detail', { p_member: ana });
+    const act = await s.rpc<{ action: string; actor: string; target: string | null }[]>(coach, 'gym_activity');
+    const acciones = act.map((a) => a.action);
+    for (const a of ['gym_created', 'joined', 'routine_assigned', 'code_changed', 'role_changed', 'member_viewed']) assert.ok(acciones.includes(a), a);
+    assert.ok(act.some((a) => a.action === 'member_viewed' && a.actor === 'Coach Juan' && a.target === 'Ana'));
+    await s.rpc(coach, 'set_member_role', { p_user: beto, p_role: 'member' });
+  });
+
+  await test('Biblioteca: el gimnasio cambia solo los ejercicios que quiere; los miembros lo ven', async () => {
+    const vacio = await s.rpc<{ rows: unknown[]; rev: number; demo_media: boolean }>(ana, 'gym_catalog', { p_since: 0 });
+    assert.deepEqual(vacio.rows, []);
+    assert.equal(vacio.demo_media, true);
+    const vid = `${gymId}/0043/1733500000000-abc123.mp4`;
+    const r = await s.rpc<{ name: string; video_version: number; replaced: string[] }>(coach, 'gym_save_exercise', {
+      p_exercise_id: '0043', p_patch: { name: 'Sentadilla en Smith', notes: 'Máquina 2, al fondo', video_path: vid, poster_path: vid.replace('.mp4', '.jpg') },
+    });
+    assert.equal(r.name, 'Sentadilla en Smith');
+    assert.equal(r.video_version, 1);
+    const nuevo = await s.rpc<{ exercise_id: string; custom: boolean }>(coach, 'gym_save_exercise', {
+      p_exercise_id: null, p_patch: { name: 'Prensa Titán 45°', body_part: 'Piernas', kind: 'comp', equipment: 'Máquina' },
+    });
+    assert.match(nuevo.exercise_id, /^g-/);
+    await s.rpc(coach, 'gym_save_exercise', { p_exercise_id: '0001', p_patch: { hidden: true } });
+    const cat = await s.rpc<{ rows: { exercise_id: string; hidden: boolean; notes: string | null }[]; rev: number }>(ana, 'gym_catalog', { p_since: 0 });
+    assert.equal(cat.rows.length, 3);
+    assert.equal(cat.rows.find((x) => x.exercise_id === '0001')!.hidden, true);
+    const igual = await s.rpc<{ rows: unknown }>(ana, 'gym_catalog', { p_since: cat.rev });
+    assert.equal(igual.rows, null, 'si no cambió nada, no manda la lista');
+    // Cambiar el video devuelve los archivos viejos para borrarlos
+    const vid2 = `${gymId}/0043/1733600000000-def456.mov`;
+    const r2 = await s.rpc<{ video_version: number; replaced: string[] }>(coach, 'gym_save_exercise', { p_exercise_id: '0043', p_patch: { video_path: vid2, poster_path: null } });
+    assert.equal(r2.video_version, 2);
+    assert.deepEqual(r2.replaced, [vid, vid.replace('.mp4', '.jpg')]);
+    // Restablecer deja el original
+    const reset = await s.rpc<{ replaced: string[] }>(coach, 'gym_reset_exercise', { p_exercise_id: '0043' });
+    assert.deepEqual(reset.replaced, [vid2, null]);
+    await s.rpc(coach, 'gym_set_demo_media', { p_on: false });
+    const fin = await s.rpc<{ rows: { exercise_id: string }[]; demo_media: boolean }>(ana, 'gym_catalog', { p_since: cat.rev });
+    assert.equal(fin.demo_media, false);
+    assert.deepEqual(fin.rows.map((x) => x.exercise_id).sort(), ['0001', nuevo.exercise_id].sort());
+    assert.equal(await s.rpc(await s.signUp('solo@x.co', 'Solo'), 'gym_catalog', { p_since: 0 }), null);
+  });
+
+  await test('Biblioteca: miembros y otros gimnasios no pueden tocarla; rutas de video amarradas', async () => {
+    await assert.rejects(s.rpc(ana, 'gym_save_exercise', { p_exercise_id: '0043', p_patch: { hidden: true } }), /Solo para entrenadores/);
+    await assert.rejects(s.rpc(ana, 'gym_set_demo_media', { p_on: true }), /Solo para entrenadores/);
+    const otro = await s.rpc<{ gym_id: string }>(otroCoach, 'my_gym');
+    await assert.rejects(
+      s.rpc(coach, 'gym_save_exercise', { p_exercise_id: '0043', p_patch: { video_path: `${otro.gym_id}/0043/1733500000000-abc123.mp4` } }),
+      /Ruta de video inválida/, 'no puede apuntar a videos de otro gimnasio',
+    );
+    await assert.rejects(s.rpc(coach, 'gym_save_exercise', { p_exercise_id: '0043', p_patch: { video_path: `${gymId}/0043/../../x.mp4` } }), /Ruta de video inválida/);
+    await assert.rejects(s.rpc(coach, 'gym_save_exercise', { p_exercise_id: "0043'; drop table sets; --", p_patch: {} }), /Ejercicio inválido/);
+    const custom = (await s.rpc<{ rows: { exercise_id: string; custom: boolean }[] }>(otroCoach, 'gym_catalog', { p_since: 0 })).rows;
+    assert.equal(custom.length, 0, 'cada gimnasio ve solo lo suyo');
+    const mio = (await s.rpc<{ rows: { exercise_id: string; custom: boolean }[] }>(ana, 'gym_catalog', { p_since: 0 })).rows.find((x) => x.custom)!;
+    await assert.rejects(s.rpc(otroCoach, 'gym_save_exercise', { p_exercise_id: mio.exercise_id, p_patch: { name: 'mío' } }), /Ejercicio inválido/);
+    const st = await s.db.query<{ m: boolean; st: boolean; x: boolean }>(
+      `select storage_gym_member($1) as m, storage_gym_staff($1) as st, storage_gym_staff($2) as x`, [gymId, otro.gym_id]);
+    assert.deepEqual(st.rows[0], { m: false, st: false, x: false }, 'sin sesión, nada');
+  });
+
+  await test('Borrar mi cuenta borra todos mis datos; el dueño primero pasa el gimnasio', async () => {
+    const tmp = await s.signUp('borrar@x.co', 'Borrar');
+    await s.rpc(tmp, 'sync_push', { p_changes: { tables: { workouts: [{ ...w1, id: 'wb' }] } } });
+    await s.rpc(tmp, 'join_gym', { p_code: (await s.rpc<{ member_code: string }>(coach, 'my_gym')).member_code });
+    await s.rpc(tmp, 'delete_my_account');
+    for (const t of ['workouts', 'profiles', 'gym_members']) {
+      const r = await s.db.query<{ n: number }>(`select count(*)::int as n from ${t} where ${t === 'profiles' ? 'id' : 'user_id'} = $1`, [tmp]);
+      assert.equal(r.rows[0].n, 0, t);
+    }
+    await assert.rejects(s.rpc(coach, 'delete_my_account'), /pásale el gimnasio/);
+    await assert.rejects(s.rpc(coach, 'transfer_ownership', { p_user: ana }), /tiene que ser entrenador/);
+  });
+
+  await test('Las funciones internas no se pueden llamar desde la app', async () => {
+    const r = await s.db.query<{ fn: string; ok: boolean }>(
+      `select p.proname as fn, has_function_privilege('authenticated', p.oid, 'execute') as ok
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public'`,
+    );
+    const allowed = r.rows.filter((x) => x.ok).map((x) => x.fn).sort();
+    assert.deepEqual(allowed, [
+      'create_gym', 'delete_my_account', 'gym_activity', 'gym_catalog', 'gym_overview', 'gym_reset_exercise', 'gym_save_exercise',
+      'gym_set_demo_media', 'join_gym', 'leave_gym', 'member_detail', 'my_gym', 'regenerate_code', 'remove_member', 'set_display_name',
+      'set_member_role', 'storage_gym_member', 'storage_gym_staff', 'sync_pull', 'sync_push', 'trainer_delete_routine', 'trainer_save_routine',
+      'transfer_ownership',
+    ]);
+    const anon = await s.db.query<{ n: number }>(
+      `select count(*)::int as n from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute')`,
+    );
+    assert.equal(anon.rows[0].n, 0);
+  });
+
+  console.log(`\n${passed} pruebas del servidor pasaron`);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

@@ -1,0 +1,225 @@
+// Prueba de integración de la base de datos con SQLite real (sin teléfono):
+//   npx tsx scripts/test-db.ts
+// Imita la API de expo-sqlite con node:sqlite y recorre un entreno completo.
+/* eslint-disable @typescript-eslint/no-require-imports */
+import assert from 'node:assert/strict';
+
+import { FakeDb } from './harness';
+
+async function main() {
+  const { migrate } = require('../src/db/schema');
+  const repo = require('../src/db/repo') as typeof import('../src/db/repo');
+  const { TEMPLATES } = require('../src/lib/templates') as typeof import('../src/lib/templates');
+  const db = new FakeDb() as never;
+
+  await migrate(db);
+  await migrate(db); // idempotente
+
+  const s0 = await repo.getSettings(db);
+  assert.equal(s0.onboarded, false);
+  await repo.setSetting(db, 'experience', 'intermedio');
+  await repo.setSetting(db, 'onboarded', '1');
+  assert.equal((await repo.getSettings(db)).experience, 'intermedio');
+
+  // Plantilla Torso/Pierna → 2 rutinas
+  await repo.addTemplate(db, TEMPLATES.find((t) => t.key === 'torso-pierna')!);
+  const routines = await repo.listRoutines(db);
+  assert.deepEqual(routines.map((r) => r.name), ['Torso', 'Pierna']);
+  const torso = await repo.getRoutine(db, routines[0].id);
+  assert.equal(torso!.exercises[0].exerciseId, '0025');
+
+  // Editor: cambiar series y orden
+  await repo.updateRoutineExercise(db, torso!.exercises[0].id, { sets: 5, repMin: 12, repMax: 8 });
+  const torso2 = await repo.getRoutine(db, torso!.id);
+  assert.equal(torso2!.exercises[0].sets, 5);
+  assert.ok(torso2!.exercises[0].repMax >= torso2!.exercises[0].repMin);
+  await repo.moveRoutineExercise(db, torso!.id, torso2!.exercises[0].id, 1);
+  assert.equal((await repo.getRoutine(db, torso!.id))!.exercises[1].exerciseId, '0025');
+
+  // Primer entreno: series vacías
+  const w1 = await repo.startWorkout(db, torso!.id);
+  assert.equal(await repo.startWorkout(db, torso!.id), w1, 'no abre dos entrenos a la vez');
+  let d = (await repo.getWorkout(db, w1))!;
+  const bench = d.exercises.find((e) => e.exerciseId === '0025')!;
+  assert.equal(bench.sets.length, 5);
+  assert.equal(bench.sets[0].weightKg, null);
+
+  // Completar 2 series de press de banca, una con drop
+  await repo.updateSet(db, bench.sets[0].id, { weightKg: 80, reps: 8, done: true });
+  await repo.updateSet(db, bench.sets[1].id, { weightKg: 80, reps: 7, type: 'drop', done: true });
+  const extra = await repo.addSet(db, bench.id);
+  d = (await repo.getWorkout(db, w1))!;
+  assert.equal(d.exercises.find((e) => e.id === bench.id)!.sets.find((s) => s.id === extra)!.weightKg, null);
+
+  // Superserie y agregar ejercicio suelto
+  await repo.toggleSupersetWithNext(db, w1, d.exercises[0].id);
+  d = (await repo.getWorkout(db, w1))!;
+  assert.ok(d.exercises[0].supersetGroup && d.exercises[0].supersetGroup === d.exercises[1].supersetGroup);
+  await repo.toggleSupersetWithNext(db, w1, d.exercises[0].id);
+  d = (await repo.getWorkout(db, w1))!;
+  assert.equal(d.exercises[0].supersetGroup, null);
+  await repo.addWorkoutExercises(db, w1, ['0334']);
+
+  // Terminar: borra pendientes y ejercicios vacíos
+  await repo.finishWorkout(db, w1);
+  d = (await repo.getWorkout(db, w1))!;
+  assert.equal(d.exercises.length, 1);
+  assert.equal(d.exercises[0].sets.length, 2);
+  assert.equal(await repo.getActiveWorkout(db), null);
+
+  const hist = await repo.listHistory(db);
+  assert.equal(hist.length, 1);
+  assert.equal(hist[0].sets, 2);
+  assert.equal(hist[0].volumeKg, 80 * 8 + 80 * 7);
+
+  // Segundo entreno: viene prellenado con lo de la vez pasada
+  const w2 = await repo.startWorkout(db, torso!.id);
+  d = (await repo.getWorkout(db, w2))!;
+  const bench2 = d.exercises.find((e) => e.exerciseId === '0025')!;
+  assert.equal(bench2.sets.length, 5, 'ajusta a las 5 series de la rutina');
+  assert.deepEqual(bench2.sets.slice(0, 3).map((s) => [s.type, s.weightKg, s.reps]), [
+    ['normal', 80, 8],
+    ['drop', 80, 7],
+    ['normal', 80, 8],
+  ]);
+  assert.equal(bench2.previous.length, 2, 'muestra la vez pasada');
+
+  // Notas y descanso por ejercicio
+  await repo.setExerciseNote(db, '0025', ' Banco 3 ');
+  assert.equal(await repo.getExerciseNote(db, '0025'), 'Banco 3');
+  await repo.setRestPref(db, '0025', 150);
+  assert.equal((await repo.getRestPrefs(db))['0025'], 150);
+
+  await repo.discardWorkout(db, w2);
+  assert.equal(await repo.getActiveWorkout(db), null);
+  await repo.deleteRoutine(db, torso!.id);
+  assert.equal((await repo.listRoutines(db)).length, 1);
+
+  // ── Fase 2: récords, semana, rotación, medidas, fotos y reporte ──
+  const progress = require('../src/db/progress') as typeof import('../src/db/progress');
+  const pierna = (await repo.listRoutines(db))[0];
+  // Tres entrenos de Pierna: el tercero rompe récord en sentadilla (0043)
+  const pesos = [100, 100, 105];
+  const wids: string[] = [];
+  for (const kg of pesos) {
+    const w = await repo.startWorkout(db, pierna.id);
+    wids.push(w);
+    const dd = (await repo.getWorkout(db, w))!;
+    const sq = dd.exercises.find((e) => e.exerciseId === '0043')!;
+    for (const s of sq.sets) await repo.updateSet(db, s.id, { weightKg: kg, reps: 10, type: 'normal', done: true });
+    await repo.finishWorkout(db, w);
+  }
+  const recs = await progress.allRecords(db);
+  assert.equal(recs.length, 1, 'un récord: el de 105');
+  assert.equal(recs[0].weightKg, 105);
+  assert.equal(recs[0].workoutId, wids[2]);
+  const before = await progress.bestBefore(db, wids[2], ['0043']);
+  assert.ok(Math.abs(before['0043'] - 100 * (1 + 10 / 30)) < 1e-6, 'mejor 1RM antes del récord');
+  const sessions = await progress.exerciseSessions(db, '0043');
+  assert.equal(sessions.length, 3);
+  const trained = await progress.trainedExercises(db);
+  assert.ok(trained.some((t) => t.exerciseId === '0043' && t.sessions === 3));
+  const week = await progress.weekMuscles(db);
+  assert.ok(week.workouts >= 3);
+  assert.ok((week.sets['Glúteos'] ?? 0) + (week.sets['Cuádriceps'] ?? 0) > 0, 'series por músculo');
+  assert.equal(await progress.nextRoutineId(db), pierna.id, 'con una sola rutina, te toca la misma');
+
+  await progress.addMeasurement(db, { measuredAt: new Date(Date.now() - 80 * 86400000).toISOString(), weightKg: 80, waist_cm: 90, chest_cm: null, arm_cm: 35, thigh_cm: null, hip_cm: null, neck_cm: null, body_fat: null });
+  await progress.addMeasurement(db, { weightKg: 77.5, waist_cm: 86, chest_cm: null, arm_cm: 36, thigh_cm: null, hip_cm: null, neck_cm: null, body_fat: null });
+  const ms = await progress.listMeasurements(db);
+  assert.equal(ms.length, 2);
+  assert.equal(ms[1].waist_cm, 86);
+
+  await progress.addPhoto(db, 's1', 'front', 'fotos/s1/front.jpg', new Date(Date.now() - 70 * 86400000).toISOString());
+  await progress.addPhoto(db, 's1', 'side', 'fotos/s1/side.jpg', new Date(Date.now() - 70 * 86400000).toISOString());
+  await progress.addPhoto(db, 's2', 'front', 'fotos/s2/front.jpg', new Date().toISOString());
+  const ps = await progress.listPhotoSessions(db);
+  assert.equal(ps.length, 2);
+  assert.equal(ps[0].photos.side, 'fotos/s1/side.jpg');
+
+  const rep = await progress.report(db, 90);
+  assert.ok(rep.workouts >= 4);
+  assert.equal(rep.first?.weightKg, 80);
+  assert.equal(rep.last?.weightKg, 77.5);
+  assert.equal(rep.photos.first?.id, 's1');
+  assert.equal(rep.photos.last?.id, 's2');
+  assert.equal(rep.records.length, 1);
+
+  const files = await progress.deletePhotoSession(db, 's1');
+  assert.equal(files.length, 2);
+  assert.equal((await progress.listPhotoSessions(db)).length, 1);
+
+  // Descanso fijado en la rutina pasa al entreno
+  const rr = (await repo.getRoutine(db, pierna.id))!;
+  await repo.setRoutineExerciseRest(db, rr.exercises[0].id, 150);
+  const w5 = await repo.startWorkout(db, pierna.id);
+  assert.equal((await repo.getWorkout(db, w5))!.exercises[0].restSeconds, 150);
+  await repo.discardWorkout(db, w5);
+
+  // ── Fase 3: logros, mes, meta y respaldo ──
+  const fresh = await progress.syncAchievements(db, 1);
+  assert.ok(fresh.includes('entrenos-1') && fresh.includes('records-1') && fresh.includes('medidas-1') && fresh.includes('fotos-1'), 'logros iniciales');
+  assert.deepEqual(await progress.syncAchievements(db, 1), [], 'no se repiten');
+  const now = new Date();
+  const mes = await progress.monthSummary(db, now.getFullYear(), now.getMonth());
+  assert.ok(mes.workouts >= 4);
+  assert.equal(mes.records.length, 1);
+  assert.ok(mes.trainedDays.includes(now.getDate()));
+  assert.ok(mes.topTarget);
+  assert.ok((await progress.monthsWithWorkouts(db)).length >= 1);
+  const ws = await progress.weekGoalStatus(db, 2);
+  assert.ok(ws.thisWeek >= 4 && ws.streak >= 1);
+
+  const backup = require('../src/db/backup') as typeof import('../src/db/backup');
+  const b = await backup.exportData(db);
+  const json = JSON.stringify(b);
+  const parsed = backup.parseBackup(json);
+  assert.throws(() => backup.parseBackup('{"hola":1}'), /no es un respaldo/);
+  assert.throws(() => backup.parseBackup('no json'), /no es un respaldo válido/);
+  const before2 = await repo.listHistory(db);
+  // Importar en una base nueva: queda igual
+  const db2 = new FakeDb() as never;
+  await migrate(db2);
+  await backup.importData(db2, parsed);
+  const after2 = await repo.listHistory(db2);
+  assert.deepEqual(after2.map((h) => [h.id, h.sets, h.volumeKg]), before2.map((h) => [h.id, h.sets, h.volumeKg]), 'historial idéntico tras importar');
+  assert.equal((await progress.listMeasurements(db2)).length, 2);
+  assert.equal(Object.keys(await progress.unlockedAchievements(db2)).length, Object.keys(await progress.unlockedAchievements(db)).length);
+  assert.equal((await repo.getSettings(db2)).experience, 'intermedio');
+  // Importar encima de datos existentes los reemplaza (no duplica)
+  await backup.importData(db, parsed);
+  assert.equal((await repo.listHistory(db)).length, before2.length);
+
+  const outbox = await (db as unknown as FakeDb).getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM outbox');
+  assert.ok(outbox!.n > 20, 'cada cambio queda en la cola para sincronizar');
+
+  console.log(`✓ Flujo completo de base de datos OK (${outbox!.n} cambios en la cola de sincronización)`);
+}
+
+async function testSessionStorage() {
+  const { EncryptedStorage } = require('../src/sync/secure-storage') as typeof import('../src/sync/secure-storage');
+  const keys = new Map<string, string>();
+  const plain = new Map<string, string>();
+  const ks = { getItemAsync: async (k: string) => keys.get(k) ?? null, setItemAsync: async (k: string, v: string) => void keys.set(k, v), deleteItemAsync: async (k: string) => void keys.delete(k) };
+  const ps = { getItem: (k: string) => plain.get(k) ?? null, setItem: (k: string, v: string) => void plain.set(k, v), removeItem: (k: string) => void plain.delete(k) };
+  const st = new EncryptedStorage(ks, ps, (n) => new Uint8Array(require('node:crypto').randomBytes(n)));
+  const session = JSON.stringify({ access_token: 'eyJ.secreto.token', refresh_token: 'r3fr3sh', user: { email: 'ana@x.co' } });
+  await st.setItem('sb-xsx-auth-token', session);
+  const guardado = plain.get('sb-xsx-auth-token')!;
+  assert.ok(!guardado.includes('secreto') && !guardado.includes('ana@x.co'), 'en el almacenamiento normal solo queda texto cifrado');
+  assert.equal(keys.get('sb-xsx-auth-token')!.length, 64, 'llave de 256 bits en el almacenamiento seguro');
+  assert.equal(await st.getItem('sb-xsx-auth-token'), session);
+  keys.clear();
+  assert.equal(await st.getItem('sb-xsx-auth-token'), null, 'sin la llave no se puede leer');
+  plain.set('vieja', session); // sesión de una versión anterior, sin cifrar
+  assert.equal(await st.getItem('vieja'), session);
+  assert.notEqual(plain.get('vieja'), session, 'se vuelve a guardar cifrada');
+  await st.removeItem('vieja');
+  assert.equal(plain.get('vieja'), undefined);
+  console.log('✓ La sesión se guarda cifrada (AES-256, llave en el almacenamiento seguro)');
+}
+
+main().then(testSessionStorage).catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

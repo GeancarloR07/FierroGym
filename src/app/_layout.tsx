@@ -1,0 +1,135 @@
+import { Barlow_500Medium } from '@expo-google-fonts/barlow/500Medium';
+import { Barlow_600SemiBold } from '@expo-google-fonts/barlow/600SemiBold';
+import { Barlow_700Bold } from '@expo-google-fonts/barlow/700Bold';
+import { useFonts } from 'expo-font';
+import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
+import { SQLiteProvider } from 'expo-sqlite';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+
+import { migrate } from '@/db/schema';
+import { RestTimerProvider, setupNotifications } from '@/state/rest-timer';
+import { SettingsProvider, useSettings } from '@/state/settings';
+import { SyncProvider } from '@/sync/provider';
+import { colors, fonts } from '@/theme';
+import type { SQLiteDatabase } from 'expo-sqlite';
+import { loadCatalog } from '@/gym/catalog';
+
+// Antes de mostrar cualquier pantalla: base al día y biblioteca del gimnasio cargada
+// (así ninguna lista se dibuja con el catálogo equivocado).
+async function initDb(db: SQLiteDatabase) {
+  await migrate(db);
+  await loadCatalog(db);
+}
+
+SplashScreen.preventAutoHideAsync();
+
+const navTheme = {
+  ...DarkTheme,
+  colors: {
+    ...DarkTheme.colors,
+    primary: colors.brasa,
+    background: colors.carbon,
+    card: colors.carbon,
+    text: colors.ink,
+    border: colors.acero,
+  },
+};
+
+/** Quita la pantalla de carga cuando ya están la base de datos y los ajustes (sin parpadeo en negro). */
+function SplashGate() {
+  const { settings } = useSettings();
+  useEffect(() => {
+    if (settings) SplashScreen.hideAsync();
+  }, [settings]);
+  return null;
+}
+
+export default function RootLayout() {
+  const [loaded] = useFonts({
+    // Este paquete no trae subrutas por peso: cargamos solo los dos .ttf que usamos.
+    BigShouldersDisplay_700Bold: require('@expo-google-fonts/big-shoulders-display/BigShouldersDisplay_700Bold.ttf'),
+    BigShouldersDisplay_800ExtraBold: require('@expo-google-fonts/big-shoulders-display/BigShouldersDisplay_800ExtraBold.ttf'),
+    Barlow_500Medium,
+    Barlow_600SemiBold,
+    Barlow_700Bold,
+  });
+
+  useEffect(() => {
+    setupNotifications();
+  }, []);
+
+  // La pantalla de carga se quita cuando la app está lista de verdad (ver SplashGate).
+  // Por si algo falla, nunca se queda más de 6 segundos.
+  useEffect(() => {
+    const t = setTimeout(() => SplashScreen.hideAsync(), 6000);
+    return () => clearTimeout(t);
+  }, []);
+
+  if (!loaded) return null;
+
+  return (
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.carbon }}>
+      <ThemeProvider value={navTheme}>
+        <SQLiteProvider databaseName="fierro.db" onInit={initDb}>
+          <SettingsProvider>
+            <SplashGate />
+            <SyncProvider>
+            <RestTimerProvider>
+              <StatusBar style="light" />
+              <Stack
+                screenOptions={{
+                  headerStyle: { backgroundColor: colors.carbon },
+                  headerTintColor: colors.ink,
+                  headerTitleStyle: { fontFamily: fonts.sansBold },
+                  headerShadowVisible: false,
+                  contentStyle: { backgroundColor: colors.carbon },
+                  headerBackButtonDisplayMode: 'minimal',
+                }}>
+                <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+                <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
+                <Stack.Screen name="entreno" options={{ title: 'Entreno', gestureEnabled: false }} />
+                <Stack.Screen name="rutina/[id]" options={{ title: 'Rutina' }} />
+                <Stack.Screen name="ejercicios" options={{ title: 'Agregar ejercicios', presentation: 'modal' }} />
+                <Stack.Screen name="ejercicio/[id]" options={{ title: '', presentation: 'modal' }} />
+                <Stack.Screen
+                  name="discos"
+                  options={{
+                    title: 'Discos',
+                    presentation: 'formSheet',
+                    sheetAllowedDetents: [0.6, 1],
+                    sheetGrabberVisible: true,
+                    contentStyle: { backgroundColor: colors.yunque },
+                  }}
+                />
+                <Stack.Screen name="sesion/[id]" options={{ title: 'Entreno' }} />
+                <Stack.Screen name="gimnasio" options={{ title: 'Barra y discos' }} />
+                <Stack.Screen name="progreso/[id]" options={{ title: '' }} />
+                <Stack.Screen name="cuerpo/index" options={{ title: 'Medidas y peso' }} />
+                <Stack.Screen name="cuerpo/registrar" options={{ title: 'Registrar medidas', presentation: 'modal' }} />
+                <Stack.Screen name="cuerpo/fotos" options={{ title: 'Fotos de progreso' }} />
+                <Stack.Screen name="cuerpo/camara" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
+                <Stack.Screen name="cuerpo/comparar" options={{ title: 'Comparar' }} />
+                <Stack.Screen name="cuerpo/reporte" options={{ title: '' }} />
+                <Stack.Screen name="logros" options={{ title: '' }} />
+                <Stack.Screen name="mes" options={{ title: 'Tu mes' }} />
+                <Stack.Screen name="historial" options={{ title: 'Historial' }} />
+                <Stack.Screen name="cuenta" options={{ title: 'Cuenta y nube' }} />
+                <Stack.Screen name="mi-gym" options={{ title: 'Gimnasio' }} />
+                <Stack.Screen name="miembro/[id]" options={{ title: '' }} />
+                <Stack.Screen name="miembro/rutina" options={{ title: 'Rutina para el miembro' }} />
+                <Stack.Screen name="biblioteca/index" options={{ title: 'Ejercicios del gimnasio' }} />
+                <Stack.Screen name="biblioteca/[id]" options={{ title: '' }} />
+                <Stack.Screen name="biblioteca/grabar" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
+                <Stack.Screen name="actividad" options={{ title: 'Actividad del gimnasio' }} />
+              </Stack>
+            </RestTimerProvider>
+            </SyncProvider>
+          </SettingsProvider>
+        </SQLiteProvider>
+      </ThemeProvider>
+    </GestureHandlerRootView>
+  );
+}

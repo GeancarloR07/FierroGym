@@ -1,0 +1,160 @@
+// Supabase de mentiras para probar la app web de punta a punta sin internet:
+// misma base de datos (PGlite con las migraciones reales), login con correo y contraseña,
+// llamadas RPC y Storage, con las mismas rutas HTTP que usa supabase-js.
+//   npx tsx scripts/fake-supabase.ts   →  http://127.0.0.1:54321
+import { randomUUID } from 'node:crypto';
+import http from 'node:http';
+
+import { TestServer } from './pg-server';
+
+const PORT = Number(process.env.PORT ?? 54321);
+
+type User = { id: string; email: string; password: string; name: string; created_at: string };
+
+const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+
+async function main() {
+  const pg = await TestServer.start();
+  const users = new Map<string, User>(); // por correo
+  const tokens = new Map<string, string>(); // token → user id
+  const files = new Map<string, Buffer>();
+
+  function session(u: User) {
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const access = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: u.id, exp, role: 'authenticated', aud: 'authenticated', email: u.email })}.firma`;
+    const refresh = randomUUID();
+    tokens.set(access, u.id);
+    tokens.set(`r:${refresh}`, u.id);
+    return { access_token: access, token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: refresh, user: userJson(u) };
+  }
+  const userJson = (u: User) => ({
+    id: u.id,
+    aud: 'authenticated',
+    role: 'authenticated',
+    email: u.email,
+    email_confirmed_at: u.created_at,
+    user_metadata: { name: u.name },
+    app_metadata: { provider: 'email' },
+    identities: [],
+    created_at: u.created_at,
+    updated_at: u.created_at,
+  });
+  const byId = (id: string) => [...users.values()].find((u) => u.id === id);
+
+  const server = http.createServer(async (req, res) => {
+    const cors = {
+      'Access-Control-Allow-Origin': req.headers.origin ?? '*',
+      'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+      'Access-Control-Allow-Headers': req.headers['access-control-request-headers'] ?? '*',
+      'Access-Control-Expose-Headers': '*',
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+    };
+    const send = (code: number, body?: unknown, type = 'application/json') => {
+      res.writeHead(code, { ...cors, ...(body === undefined ? {} : { 'Content-Type': type }) });
+      res.end(body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body));
+    };
+    if (req.method === 'OPTIONS') return send(204);
+
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const raw = Buffer.concat(chunks);
+    const url = new URL(req.url ?? '/', `http://127.0.0.1:${PORT}`);
+    const path = url.pathname;
+    const bearer = (req.headers.authorization ?? '').replace(/^Bearer /, '');
+    const uid = tokens.get(bearer) ?? null;
+    const json = () => (raw.length ? JSON.parse(raw.toString('utf8')) : {});
+
+    try {
+      // ── Auth ──
+      if (path === '/auth/v1/signup' && req.method === 'POST') {
+        const { email, password, data } = json();
+        const key = String(email).toLowerCase();
+        if (users.has(key)) return send(422, { code: 422, error_code: 'user_already_exists', msg: 'User already registered' });
+        if (String(password).length < 6) return send(422, { code: 422, error_code: 'weak_password', msg: 'Password should be at least 6 characters.' });
+        const id = await pg.signUp(key, data?.name ?? '');
+        const u = { id, email: key, password, name: data?.name ?? '', created_at: new Date().toISOString() };
+        users.set(key, u);
+        return send(200, session(u));
+      }
+      if (path === '/auth/v1/token' && req.method === 'POST') {
+        const grant = url.searchParams.get('grant_type');
+        const body = json();
+        if (grant === 'password') {
+          const u = users.get(String(body.email).toLowerCase());
+          if (!u || u.password !== body.password) return send(400, { code: 400, error_code: 'invalid_credentials', msg: 'Invalid login credentials' });
+          return send(200, session(u));
+        }
+        if (grant === 'refresh_token') {
+          const u = byId(tokens.get(`r:${body.refresh_token}`) ?? '');
+          if (!u) return send(400, { code: 400, error_code: 'refresh_token_not_found', msg: 'Invalid Refresh Token' });
+          return send(200, session(u));
+        }
+      }
+      if (path === '/auth/v1/user' && req.method === 'GET') {
+        const u = uid ? byId(uid) : undefined;
+        return u ? send(200, userJson(u)) : send(401, { code: 401, msg: 'invalid JWT' });
+      }
+      if (path === '/auth/v1/logout') {
+        tokens.delete(bearer);
+        return send(204);
+      }
+
+      // ── RPC (PostgREST) ──
+      const rpc = path.match(/^\/rest\/v1\/rpc\/(\w+)$/);
+      if (rpc && req.method === 'POST') {
+        try {
+          const out = await pg.rpc(uid, rpc[1], json());
+          return send(200, out ?? null);
+        } catch (e) {
+          const err = e as { message: string; code?: string };
+          return send(err.code === '42501' ? 403 : 400, { code: err.code ?? 'P0001', message: err.message, details: null, hint: null });
+        }
+      }
+
+      // ── Storage: "fotos" (cada uno en su carpeta) y "gimnasio" (por gimnasio, mismas reglas que 0004) ──
+      const canRead = async (key: string) => {
+        const [bucket, folder] = key.split('/');
+        if (!uid) return false;
+        if (bucket === 'fotos') return folder === uid;
+        return !!(await pg.rpc(uid, 'storage_gym_member', { p_gym: folder }));
+      };
+      const canWrite = async (key: string) => {
+        const [bucket, folder] = key.split('/');
+        if (!uid) return false;
+        if (bucket === 'fotos') return folder === uid;
+        const name = key.slice(bucket.length + 1);
+        return !!(await pg.rpc(uid, 'storage_gym_staff', { p_gym: folder })) && /^[0-9a-f-]{36}\/[A-Za-z0-9_-]{1,80}\/[0-9]{10,16}-[a-z0-9]{6,12}\.(mp4|mov|jpg)$/.test(name);
+      };
+      const TYPES: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', mp4: 'video/mp4', mov: 'video/quicktime' };
+      const obj = path.match(/^\/storage\/v1\/object\/((?:fotos|gimnasio)\/.+)$/);
+      if (obj && (req.method === 'POST' || req.method === 'PUT')) {
+        if (!(await canWrite(obj[1]))) return send(403, { statusCode: '403', error: 'Unauthorized', message: 'new row violates row-level security policy' });
+        files.set(obj[1], raw);
+        return send(200, { Key: obj[1], Id: randomUUID() });
+      }
+      const sign = path.match(/^\/storage\/v1\/object\/sign\/((?:fotos|gimnasio)\/.+)$/);
+      if (sign && req.method === 'POST') {
+        if (!(await canRead(sign[1])) || !files.has(sign[1])) return send(400, { statusCode: '404', error: 'not_found', message: 'Object not found' });
+        const t = randomUUID();
+        tokens.set(`f:${t}`, sign[1]);
+        return send(200, { signedURL: `/object/sign/${sign[1]}?token=${t}` });
+      }
+      if (sign && req.method === 'GET') {
+        const f = tokens.get(`f:${url.searchParams.get('token')}`);
+        return f && files.has(f) ? send(200, files.get(f), TYPES[f.split('.').pop()!] ?? 'application/octet-stream') : send(404, { message: 'not found' });
+      }
+      const del = path.match(/^\/storage\/v1\/object\/(fotos|gimnasio)$/);
+      if (del && req.method === 'DELETE') {
+        for (const p of json().prefixes ?? []) if (await canWrite(`${del[1]}/${p}`)) files.delete(`${del[1]}/${p}`);
+        return send(200, []);
+      }
+
+      return send(404, { message: `No existe ${req.method} ${path}` });
+    } catch (e) {
+      return send(500, { message: (e as Error).message });
+    }
+  });
+  server.listen(PORT, '127.0.0.1', () => console.log(`Supabase de prueba en http://127.0.0.1:${PORT}`));
+}
+
+main();

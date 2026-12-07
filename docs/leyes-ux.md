@@ -1,0 +1,47 @@
+# Fierro — cómo aplicamos las 15 leyes de UX
+
+Cada ley con lo que hace la app y dónde está en el código. Si agregas una pantalla, revísala contra esta lista.
+
+| # | Ley | Qué significa | Cómo se aplica en Fierro | Dónde |
+|---|-----|---------------|--------------------------|-------|
+| 1 | **Ley de Tesler** (la complejidad no desaparece, alguien la carga) | La app debe cargar con lo difícil, no el usuario | La app calcula el descanso según tu experiencia y el ejercicio, prellena cada serie con lo de la vez pasada, arma los discos, calcula el 1RM, decide cuándo subir peso o descargar, y saca la media móvil del peso | `lib/rest.ts`, `lib/prefill.ts`, `lib/plates.ts`, `lib/progression.ts` |
+| 2 | **Carga cognitiva** | Menos cosas que pensar al mismo tiempo | Solo una serie se abre en grande a la vez. Las opciones poco usadas van detrás de ⋯. Al registrar medidas primero va el peso y después 4 medidas | `entreno.tsx`, `cuerpo/registrar.tsx` |
+| 3 | **Ley de proximidad** | Lo relacionado va junto | "Anterior", peso y reps están en la misma fila. Peso y reps comparten el editor. El botón de completar va justo debajo | `entreno.tsx` (`SetLine`, `SetEditor`) |
+| 4 | **Regla del pico y el final** | Se recuerda el mejor momento y el cierre | **Pico:** el récord aparece en oro con resorte y vibración. **Final:** el resumen abre con los récords rotos y solo compara el volumen cuando subiste. El reporte de 3 meses cierra con un mensaje positivo | `record-toast.tsx`, `sesion/[id].tsx`, `cuerpo/reporte.tsx` |
+| 5 | **Principio de Pareto** (80/20) | El 20 % de las funciones se usa el 80 % del tiempo | Lo más frecuente (registrar una serie) es un solo toque. El inicio muestra arriba "Te toca hoy" con la siguiente rutina de la rotación | `(tabs)/index.tsx`, `db/progress.ts` (`nextRoutineId`) |
+| 6 | **Ley de similitud** | Lo que se ve igual se entiende igual | Cada color tiene un solo significado: brasa = acción o serie activa, oro = récord, azul = descanso. Todos los botones, chips y filas salen de los mismos componentes | `theme/index.ts`, `components/ui.tsx` |
+| 7 | **Divulgación progresiva** | Mostrar lo avanzado solo cuando se necesita | El RIR está apagado por defecto. Los tipos de serie se cambian tocando el número. La superserie, los discos y las notas están en ⋯. Cadera, cuello y % grasa están detrás de "+ Más medidas" | `entreno.tsx`, `cuerpo/registrar.tsx`, `ajustes.tsx` |
+| 8 | **Efecto estética-usabilidad** | Lo bonito se percibe más fácil de usar | El sistema de diseño Fierro (tipografía industrial, paleta Noche) se aplica igual en todas las pantallas | Artefacto "Fierro" (Design System), `theme/` |
+| 9 | **Efecto de posición serial** | Se recuerda lo primero y lo último | Pestañas: Entrenar va primero y Ajustes al final. En Progreso, "Esta semana" va primero y el detalle al final. En el editor, "Completar serie" es lo último | `(tabs)/_layout.tsx`, `(tabs)/progreso.tsx` |
+| 10 | **Reconocer en vez de recordar** | Que no tengas que acordarte | Columna "Anterior". Las notas del ejercicio están a la vista. Las medidas muestran lo de la vez pasada como guía. Miniaturas de los ejercicios en todas partes | `entreno.tsx`, `cuerpo/registrar.tsx` |
+| 11 | **Ley de Parkinson** (el trabajo se estira al tiempo disponible) | Poner un límite de tiempo visible | La cuenta regresiva del descanso. El entreno muestra "12 min de ≈50 min" y una barra de avance. Las rutinas muestran su duración estimada | `rest-bar.tsx`, `entreno.tsx`, `rutina/[id].tsx` |
+| 12 | **Ley de región común** | Lo que comparte un fondo se percibe como grupo | Tarjetas (`Card`) para cada grupo. El editor de la serie va en una superficie propia. Los ejercicios de una superserie comparten fondo | `components/ui.tsx` (`Card`), `entreno.tsx` |
+| 13 | **Efecto por defecto** | La gente se queda con lo que viene puesto: que sea lo mejor | Descanso sugerido, 3 series × 8–12, discos típicos según kg o lb, recordatorio de medidas cada 4 semanas, campana y vibración activadas, el comparador abre la primera foto contra la última, y en ejercicios con barra el primer "+" arranca en la barra | `lib/plates.ts`, `db/repo.ts`, `cuerpo/comparar.tsx` |
+| 14 | **Paradoja del usuario activo** | Nadie lee manuales: la gente aprende usando | No hay tutorial. Hay consejos cortos en contexto que se cierran una vez y no vuelven, y estados vacíos con el botón que necesitas | `components/tip.tsx`, pantallas vacías |
+| 15 | **Conexión uniforme** | Lo que está unido visualmente se percibe relacionado | Una línea brasa une los ejercicios de una superserie ("+ sin descanso"). La fila de la serie activa se conecta con su editor. Las barras de progreso y descanso se ligan a lo que miden | `entreno.tsx` (`connector`) |
+
+## Además: respuesta al tocar
+
+Todo lo que se toca responde **al presionar** (no al soltar) con una vibración leve y un cambio visible: se encoge un poco y se aclara, y en Android lleva además el efecto de onda. Así sabes que el toque entró. Está en `components/ui.tsx` → `Tap`, que usan todos los botones, chips, opciones y filas.
+
+## Fase 4: nube, modo entrenador y biblioteca del gimnasio
+
+Revisión de las pantallas nuevas contra las mismas 15 leyes (diciembre 2026).
+
+| # | Ley | Cómo se aplica en la fase 4 | Dónde |
+|---|-----|-----------------------------|-------|
+| 1 | Tesler | La app sincroniza sola (wifi, datos, al abrir, tras cada cambio). El video se graba ya liviano (720p, sin audio, máx. 20 s), con portada automática. Los videos se guardan en el celular la primera vez y con wifi se bajan antes los de tus rutinas | `sync/provider.tsx`, `biblioteca/grabar.tsx`, `gym/media.ts` |
+| 2 | Carga cognitiva | En Equipo cada fila dice qué pasa sin abrirla. En la biblioteca solo salen etiquetas cuando hay algo que contar | `(tabs)/equipo.tsx`, `biblioteca/index.tsx` |
+| 3 | Proximidad | Los botones de video (grabar, galería, quitar) van pegados a la vista previa. Copiar y cambiar código van junto a cada código | `biblioteca/[id].tsx`, `mi-gym.tsx` |
+| 4 | Pico y final | "Rutina enviada" al mandar una rutina; al guardar un ejercicio vuelves a la lista con la etiqueta "Video propio" ya puesta | `miembro/rutina.tsx`, `biblioteca/[id].tsx` |
+| 5 | Pareto | Equipo abre con "Necesitan atención". Lo que el gimnasio ya tocó sale primero en la biblioteca y en el selector de ejercicios | `equipo.tsx`, `data/exercises.ts` |
+| 6 | Similitud | Una palabra, un significado: "Equipo" son las personas; la barra y los discos se llaman "Barra y discos". Naranja solo para acciones y alertas; oro para lo bueno (récords, video propio, rutina del entrenador) | `ajustes.tsx`, `biblioteca/index.tsx` |
+| 7 | Divulgación progresiva | Grupo muscular y equipo solo se piden al crear un ejercicio propio. La administración (roles, sacar a alguien) va al final de la ficha y solo para quien puede usarla | `biblioteca/[id].tsx`, `miembro/[id].tsx` |
+| 8 | Estética-usabilidad | Mismo sistema Fierro en todas las pantallas nuevas | — |
+| 9 | Posición serial | En el editor del ejercicio el video va primero y "Guardar" fijo al final. Lo destructivo (borrar cuenta, sacar del gimnasio) siempre al final | `biblioteca/[id].tsx`, `cuenta.tsx` |
+| 10 | Reconocer en vez de recordar | La rutina nueva del entrenador aparece en el inicio. El editor muestra el nombre original. La actividad dice cada cosa en una frase | `(tabs)/index.tsx`, `actividad.tsx` |
+| 11 | Parkinson | Grabación con cuenta regresiva y tope de 20 s | `biblioteca/grabar.tsx` |
+| 12 | Región común | Códigos en tarjetas; actividad agrupada por día; indicaciones del gimnasio en una tarjeta propia | `mi-gym.tsx`, `actividad.tsx`, `ejercicio/[id].tsx` |
+| 13 | Efecto por defecto | GIF de demostración prendidos, ejercicios visibles, tipo "Compuesto", grabación liviana: lo de fábrica es lo correcto | `biblioteca/*` |
+| 14 | Usuario activo | Consejos cortos en el sitio (cómo grabar, qué ve el entrenador antes de unirse) en lugar de manuales | `biblioteca/[id].tsx`, `mi-gym.tsx` |
+| 15 | Conexión uniforme | Un solo botón "Guardar" por pantalla de edición: nada se sube a medias | `biblioteca/[id].tsx`, `miembro/rutina.tsx` |

@@ -1,0 +1,182 @@
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
+import { useEffect, useState } from 'react';
+import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { RoutineExerciseCard } from '@/components/routine-exercise-card';
+import { Button, Card, IconButton, Txt } from '@/components/ui';
+import { getExercise, prefetchGifs } from '@/data/exercises';
+import {
+  deleteRoutine,
+  getActiveWorkout,
+  getRoutine,
+  moveRoutineExercise,
+  removeRoutineExercise,
+  renameRoutine,
+  setRoutineExerciseProgression,
+  setRoutineExerciseRest,
+  startWorkout,
+  updateRoutineExercise,
+} from '@/db/repo';
+import { estimateMinutes } from '@/lib/progression';
+import { formatDuration, recommendedRest } from '@/lib/rest';
+import { useLoad, useSettings } from '@/state/settings';
+import { colors, fonts, spacing } from '@/theme';
+import { ask } from '@/lib/ask';
+
+export default function RutinaEditor() {
+  const { id, nueva } = useLocalSearchParams<{ id: string; nueva?: string }>();
+  const db = useSQLiteContext();
+  const insets = useSafeAreaInsets();
+  const { settings } = useSettings();
+  const { data, reload } = useLoad(async () => {
+    const [routine, active] = await Promise.all([getRoutine(db, id), getActiveWorkout(db)]);
+    return { routine, active };
+  }, [db, id]);
+  const [name, setName] = useState('');
+
+  const exKey = data?.routine?.exercises.map((e) => e.exerciseId).join(',');
+  useEffect(() => {
+    if (exKey) prefetchGifs(exKey.split(','));
+  }, [exKey]);
+
+  useEffect(() => {
+    if (data?.routine) setName(data.routine.name);
+  }, [data?.routine?.name]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!data || !settings) return null;
+  const { routine, active } = data;
+  const assigned = !!routine?.assignedBy;
+  const restOf = (re: { exerciseId: string; restSeconds: number | null }) =>
+    re.restSeconds ?? recommendedRest(getExercise(re.exerciseId)?.kind ?? 'comp', settings.experience);
+  if (!routine) {
+    return (
+      <View style={{ padding: spacing[4] }}>
+        <Txt>Esta rutina ya no existe.</Txt>
+      </View>
+    );
+  }
+
+  async function saveName() {
+    const n = name.trim() || 'Rutina';
+    if (n !== routine!.name) await renameRoutine(db, id, n);
+  }
+
+  function confirmDelete() {
+    ask('¿Borrar esta rutina?', 'Tus entrenos pasados no se borran.', 'Borrar', async () => {
+      await deleteRoutine(db, id);
+      router.back();
+    }, { destructive: true });
+  }
+
+  async function empezar() {
+    await saveName();
+    await startWorkout(db, id);
+    router.replace('/entreno');
+  }
+
+  return (
+    <>
+      <Stack.Screen
+        options={{
+          title: '',
+          headerRight: () => (assigned ? null : <IconButton name="trash" label="Borrar rutina" color={colors.inkMuted} onPress={confirmDelete} />),
+        }}
+      />
+      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 120 }} keyboardShouldPersistTaps="handled">
+        <View style={{ paddingHorizontal: spacing[4], paddingBottom: spacing[4] }}>
+          <TextInput
+            editable={!assigned}
+            value={name}
+            onChangeText={setName}
+            onBlur={saveName}
+            autoFocus={nueva === '1'}
+            selectTextOnFocus={nueva === '1'}
+            placeholder="Nombre de la rutina"
+            placeholderTextColor={colors.inkMuted}
+            style={styles.title}
+            accessibilityLabel="Nombre de la rutina"
+            returnKeyType="done"
+          />
+          <Txt variant="caption">
+            {routine?.exercises.length
+              ? `${routine.exercises.length} ejercicios · ≈${formatDuration(estimateMinutes(routine.exercises.map((re) => ({ sets: re.sets, restSeconds: restOf(re) }))))}. `
+              : ''}
+            Cuando llegues al tope del rango en todas las series, la app te dice que subas peso.
+          </Txt>
+        </View>
+
+        {assigned ? (
+          <Card tone="brasa" style={{ marginHorizontal: spacing[4], marginBottom: spacing[3] }}>
+            <Txt variant="label" style={{ color: colors.brasa }}>Rutina de tu entrenador</Txt>
+            <Txt variant="bodyStrong">{routine.assignedByName ?? 'Tu entrenador'} la armó para ti.</Txt>
+            {routine.note ? <Txt style={{ color: colors.ink }}>{routine.note}</Txt> : null}
+            <Txt variant="caption" style={{ color: colors.ink }}>Los cambios los hace tu entrenador. Tú solo entrena: la app te va diciendo cuándo subir.</Txt>
+          </Card>
+        ) : null}
+
+        {routine.exercises.map((re, i) => (
+          <RoutineExerciseCard
+            key={re.id}
+            item={re}
+            index={i}
+            count={routine.exercises.length}
+            unit={settings.unit}
+            experience={settings.experience}
+            readOnly={assigned}
+            onMove={async (dir) => {
+              await moveRoutineExercise(db, id, re.id, dir);
+              reload();
+            }}
+            onRemove={async () => {
+              await removeRoutineExercise(db, re.id);
+              reload();
+            }}
+            onChange={async (patch) => {
+              if (patch.sets != null || patch.repMin != null || patch.repMax != null) {
+                await updateRoutineExercise(db, re.id, { sets: patch.sets, repMin: patch.repMin, repMax: patch.repMax });
+              }
+              if ('restSeconds' in patch) await setRoutineExerciseRest(db, re.id, patch.restSeconds ?? null);
+              if ('incrementKg' in patch || patch.progression) {
+                await setRoutineExerciseProgression(db, re.id, { incrementKg: patch.incrementKg, progression: patch.progression });
+              }
+              reload();
+            }}
+          />
+        ))}
+
+        <View style={{ padding: spacing[4], gap: spacing[2], display: assigned ? 'none' : 'flex' }}>
+          <Button
+            title="Agregar ejercicios"
+            icon="plus"
+            onPress={async () => {
+              await saveName();
+              router.push({ pathname: '/ejercicios', params: { routineId: id } });
+            }}
+          />
+        </View>
+      </ScrollView>
+      <View style={[styles.footer, { paddingBottom: insets.bottom + spacing[2] }]}>
+        <Button
+          title={active ? 'Ya tienes un entreno en curso' : 'Empezar esta rutina'}
+          variant="primary"
+          icon={active ? undefined : 'play'}
+          disabled={!!active || routine.exercises.length === 0}
+          onPress={empezar}
+        />
+      </View>
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  title: {
+    fontFamily: fonts.display,
+    fontSize: 32,
+    color: colors.ink,
+    textTransform: 'uppercase',
+    paddingVertical: spacing[2],
+  },
+  footer: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: spacing[4], backgroundColor: colors.carbon },
+});
