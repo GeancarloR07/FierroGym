@@ -7,8 +7,10 @@ import { colors } from '@/theme';
 
 export default function TabsLayout() {
   const { settings } = useSettings();
-  const { isStaff } = useSync();
-  if (!settings) return null;
+  const { isStaff, enabled, ready, session } = useSync();
+  if (!settings || !ready) return null;
+  // Lo primero es la cuenta: sin sesión, a la pantalla de inicio (la sesión queda guardada).
+  if (enabled && !session) return <Redirect href="/bienvenida" />;
   if (!settings.onboarded) return <Redirect href="/onboarding" />;
 
   return (

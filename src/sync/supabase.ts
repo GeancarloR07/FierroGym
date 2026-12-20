@@ -17,7 +17,15 @@ export function supabase(): SupabaseClient | null {
   if (!CLOUD_ENABLED) return null;
   if (!client) {
     client = createClient(SUPABASE_URL, SUPABASE_KEY, {
-      auth: { storage: sessionStorage(), autoRefreshToken: true, persistSession: true, detectSessionInUrl: false },
+      // La sesión queda guardada (cifrada) y se renueva sola: no hay que volver a iniciar sesión.
+      // PKCE: el inicio con Google vuelve con un código que solo esta app puede canjear.
+      auth: {
+        storage: sessionStorage(),
+        autoRefreshToken: true,
+        persistSession: true,
+        flowType: 'pkce',
+        detectSessionInUrl: Platform.OS === 'web',
+      },
     });
     // La sesión se renueva sola solo mientras la app está abierta.
     if (Platform.OS !== 'web') {

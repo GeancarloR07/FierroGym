@@ -90,6 +90,28 @@ async function main() {
           return send(200, session(u));
         }
       }
+      // ── "Google" de mentiras: autoriza al instante y vuelve con un código (PKCE) ──
+      if (path === '/auth/v1/authorize' && req.method === 'GET') {
+        const email = 'laura.google@gmail.com';
+        let u = users.get(email);
+        if (!u) {
+          const id = await pg.signUp(email, 'Laura Gómez');
+          u = { id, email, password: randomUUID(), name: 'Laura Gómez', created_at: new Date().toISOString() };
+          users.set(email, u);
+        }
+        const code = randomUUID();
+        tokens.set(`c:${code}`, u.id);
+        const back = new URL(url.searchParams.get('redirect_to') ?? 'http://127.0.0.1:8765/');
+        back.searchParams.set('code', code);
+        res.writeHead(302, { ...cors, Location: back.toString() });
+        return res.end();
+      }
+      if (path === '/auth/v1/token' && req.method === 'POST' && url.searchParams.get('grant_type') === 'pkce') {
+        const u = byId(tokens.get(`c:${json().auth_code}`) ?? '');
+        if (!u) return send(400, { code: 400, error_code: 'flow_state_not_found', msg: 'invalid flow state' });
+        const sess = session(u);
+        return send(200, { ...sess, user: { ...sess.user, user_metadata: { name: u.name, full_name: u.name } } });
+      }
       if (path === '/auth/v1/user' && req.method === 'GET') {
         const u = uid ? byId(uid) : undefined;
         return u ? send(200, userJson(u)) : send(401, { code: 401, msg: 'invalid JWT' });
