@@ -53,7 +53,7 @@ Revisión de las pantallas nuevas contra las mismas 15 leyes (diciembre 2026).
 | 1 | Tesler | La app calcula cuántas (máximo 2), con qué peso y cuántas reps, con los discos que hay en el gimnasio. Si cambias el peso de trabajo, se recalculan | `lib/warmup.ts`, `entreno.tsx` |
 | 2 | Carga cognitiva | Una sola línea plegada y discreta. Si no hace falta ninguna, no aparece nada. Al completar la última, se pliega sola | `entreno.tsx` |
 | 5 | Pareto | El entreno sigue abriendo en la serie de trabajo: quien no hace aproximación no toca nada de más | `entreno.tsx` |
-| 6 | Similitud | Una palabra, un significado: "Aproximación" en todas partes (antes "Calentamiento"), con la letra C y un tono apagado | `lib/prefill.ts`, `entreno.tsx` |
+| 6 | Similitud | Una palabra, un significado: "Aproximación" en todas partes (antes "Calentamiento"), con la letra A y un tono apagado | `lib/prefill.ts`, `entreno.tsx` |
 | 7 | Divulgación progresiva | "+ Aproximación" y "Quitar aproximaciones" viven en ⋯ | `entreno.tsx` |
 | 10 | Reconocer en vez de recordar | La fila plegada ya dice cuántas y con qué peso: "Aproximación · 2 · 50 → 75 kg" | `entreno.tsx` |
 | 13 | Efecto por defecto | "Sugerir" viene puesto, y en la rutina del entrenador, "Su ajuste" (lo que tenga el miembro) | `ajustes.tsx`, `routine-exercise-card.tsx` |

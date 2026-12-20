@@ -117,7 +117,7 @@ export default function Sesion() {
               return (
                 <View key={s.id} style={styles.setRow}>
                   <Txt variant="caption" style={{ width: 28 }}>
-                    {s.type === 'warmup' ? 'C' : n}
+                    {s.type === 'warmup' ? SET_TYPE_LABEL.warmup.short : n}
                   </Txt>
                   <Txt variant="bodyStrong" style={{ flex: 1, fontVariant: ['tabular-nums'] }}>
                     {s.weightKg == null ? 'Peso corporal' : `${formatNumber(fromKg(s.weightKg, unit), 2)} ${unit}`} × {s.reps ?? '—'}
