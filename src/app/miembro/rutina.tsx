@@ -11,6 +11,7 @@ import { getRoutine, listRoutines, type RoutineSummary } from '@/db/repo';
 import { ask, notify } from '@/lib/ask';
 import { defaultRange } from '@/lib/progression';
 import type { Experience } from '@/lib/rest';
+import { parseWarmupMode } from '@/lib/warmup';
 import { cachedMember } from '@/state/member-cache';
 import { takePicked } from '@/state/pick-store';
 import { cloud, friendlyError } from '@/sync/supabase';
@@ -23,7 +24,7 @@ const newKey = () => `k${++keySeq}`;
 
 function fresh(exerciseId: string): Item {
   const range = defaultRange(getExercise(exerciseId)?.kind ?? 'comp') ?? { min: 8, max: 12 };
-  return { key: newKey(), exerciseId, sets: 3, repMin: range.min, repMax: range.max, restSeconds: null, incrementKg: null, progression: 'double' };
+  return { key: newKey(), exerciseId, sets: 3, repMin: range.min, repMax: range.max, restSeconds: null, incrementKg: null, progression: 'double', warmup: null };
 }
 
 /**
@@ -56,6 +57,7 @@ export default function RutinaMiembro() {
         restSeconds: e.rest_seconds,
         incrementKg: e.increment_kg,
         progression: e.progression,
+        warmup: parseWarmupMode(e.warmup),
       })) ?? [],
   );
   const [mine, setMine] = useState<RoutineSummary[] | null>(null);
@@ -93,6 +95,7 @@ export default function RutinaMiembro() {
         restSeconds: e.restSeconds,
         incrementKg: e.incrementKg,
         progression: e.progression,
+        warmup: e.warmup,
       })),
     ]);
     if (!name.trim()) setName(r.name);
@@ -117,6 +120,7 @@ export default function RutinaMiembro() {
             rest_seconds: it.restSeconds,
             increment_kg: it.incrementKg,
             progression: it.progression,
+            warmup: it.warmup,
           })),
         },
       });
@@ -174,6 +178,7 @@ export default function RutinaMiembro() {
             unit={unit}
             experience={experience}
             restHint={`Sugerido para nivel ${experience}`}
+            showWarmup
             onChange={(p) => change(i, p)}
             onMove={(dir) => move(i, dir)}
             onRemove={() => setItems((l) => l.filter((_, j) => j !== i))}

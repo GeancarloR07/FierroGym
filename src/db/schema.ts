@@ -85,6 +85,11 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE IF NOT EXISTS gym_catalog (exercise_id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL);
   `,
+  // v6 — fase 5.1: series de aproximación por ejercicio ('auto' | 'manual' | 'off'; null = el ajuste del usuario).
+  `
+  ALTER TABLE routine_exercises ADD COLUMN warmup TEXT;
+  ALTER TABLE workout_exercises ADD COLUMN warmup TEXT;
+  `,
 ];
 
 /** Tablas que entran en el respaldo (en orden de inserción, por las referencias). */
@@ -102,7 +107,7 @@ export const BACKUP_TABLES = [
   'achievements',
 ] as const;
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export async function migrate(db: SQLiteDatabase): Promise<void> {
   await db.execAsync('PRAGMA foreign_keys = ON;');

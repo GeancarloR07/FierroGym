@@ -97,7 +97,7 @@ export default function Sesion() {
 
       <View style={styles.stats}>
         <Stat label="Duración" value={formatDuration(minutes)} />
-        <Stat label="Series" value={String(allSets.length)} />
+        <Stat label="Series" value={String(allSets.filter((s) => s.type !== 'warmup').length)} />
         <Stat label={`Volumen (${unit})`} value={formatNumber(Math.round(vol))} />
       </View>
 

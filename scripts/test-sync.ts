@@ -121,7 +121,7 @@ async function main() {
     await server.rpc(ana, 'join_gym', { p_code: g.member_code });
     const rid = await server.rpc<string>(coach, 'trainer_save_routine', {
       p_member: ana,
-      p_routine: { name: 'Fuerza A', note: 'Controla la bajada', exercises: [{ exercise_id: '0025', sets: 4, rep_min: 5, rep_max: 8, increment_kg: 2.27, rest_seconds: 150 }] },
+      p_routine: { name: 'Fuerza A', note: 'Controla la bajada', exercises: [{ exercise_id: '0025', sets: 4, rep_min: 5, rep_max: 8, increment_kg: 2.27, rest_seconds: 150, warmup: 'manual' }] },
     });
     await engine.syncOnce(A, transportFor(ana), ana);
     const r = (await repo.getRoutine(A, rid))!;
@@ -129,16 +129,37 @@ async function main() {
     assert.equal(r.note, 'Controla la bajada');
     assert.equal(r.exercises[0].incrementKg, 2.27);
     assert.equal(r.exercises[0].sets, 4);
+    assert.equal(r.exercises[0].warmup, 'manual');
     const w3 = await repo.startWorkout(A, rid);
     const d3 = (await repo.getWorkout(A, w3))!;
     assert.equal(d3.exercises[0].restSeconds, 150);
     assert.equal(d3.exercises[0].incrementKg, 2.27);
     assert.equal(d3.exercises[0].sets.length, 4);
+    assert.equal(d3.exercises[0].warmup, 'manual');
     await repo.discardWorkout(A, w3);
     // El entrenador la borra → desaparece del celular
     await server.rpc(coach, 'trainer_delete_routine', { p_member: ana, p_routine_id: rid });
     await engine.syncOnce(A, transportFor(ana), ana);
     assert.equal(await repo.getRoutine(A, rid), null);
+  });
+
+  await test('Aproximación: el ajuste, el modo del ejercicio y las series llegan a un celular nuevo', async () => {
+    await repo.setSetting(A, 'warmup_mode', 'off');
+    const wa = await repo.startWorkout(A, null);
+    await repo.addWorkoutExercises(A, wa, ['0047']);
+    const ex = (await repo.getWorkout(A, wa))!.exercises[0];
+    await repo.addWarmups(A, ex.id, [{ id: 'aprox-a', weightKg: 50, reps: 8 }, { id: 'aprox-b', weightKg: 75, reps: 3 }]);
+    await repo.updateSet(A, 'aprox-a', { done: true });
+    await repo.clearWarmups(A, ex.id);
+    await engine.syncOnce(A, transportFor(ana), ana);
+    const nuevo = await phone();
+    await engine.syncOnce(nuevo, transportFor(ana), ana);
+    assert.equal((await repo.getSettings(nuevo)).warmupMode, 'off');
+    const got = (await repo.getWorkout(nuevo, wa))!.exercises[0];
+    assert.equal(got.warmup, 'manual');
+    assert.deepEqual(got.sets.map((s) => [s.type, s.done]), [['warmup', true], ['normal', false], ['normal', false], ['normal', false]]);
+    await repo.discardWorkout(A, wa);
+    await engine.syncOnce(A, transportFor(ana), ana);
   });
 
   await test('El entrenador ve el progreso de Ana tal como entrenó', async () => {

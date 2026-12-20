@@ -15,6 +15,9 @@ const TABLE: Record<ExerciseKind, Record<Experience, number>> = {
   cardio: { principiante: 60, intermedio: 60, avanzado: 60 },
 };
 
+/** Descanso tras una serie de aproximación: corto, es solo para cambiar los discos. */
+export const WARMUP_REST = 45;
+
 export function recommendedRest(kind: ExerciseKind, experience: Experience): number {
   return TABLE[kind][experience];
 }

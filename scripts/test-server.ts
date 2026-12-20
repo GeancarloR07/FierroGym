@@ -237,6 +237,48 @@ async function main() {
     );
   });
 
+  await test('Aproximación: el entrenador fija el modo por ejercicio; nadie más puede y lo inválido se limpia', async () => {
+    type Ex = { id: string; exercise_id: string; warmup: string | null };
+    const ejercicios = async (rid: string) =>
+      (await s.rpc<{ routines: { id: string; exercises: Ex[] }[] }>(coach, 'member_detail', { p_member: ana })).routines.find((r) => r.id === rid)!.exercises;
+    const base = { sets: 3, rep_min: 5, rep_max: 8 };
+    const rutina = (exercises: unknown[], id: string | null = null) => ({ p_member: ana, p_routine: { id, name: 'Aprox', exercises } });
+    const rid = await s.rpc<string>(coach, 'trainer_save_routine', rutina([
+      { ...base, exercise_id: '0043', warmup: 'auto' },
+      { ...base, exercise_id: '0025', warmup: 'off' },
+      { ...base, exercise_id: '0027', warmup: 'lo que sea' },
+      { ...base, exercise_id: '0085' },
+    ]));
+    let ex = await ejercicios(rid);
+    assert.deepEqual(ex.map((e) => e.warmup), ['auto', 'off', null, null]);
+
+    // Una app sin actualizar no manda el modo: se conserva. Mandar null sí lo quita.
+    await s.rpc(coach, 'trainer_save_routine', rutina([{ ...base, id: ex[0].id, exercise_id: '0043' }, { ...base, id: ex[1].id, exercise_id: '0025', warmup: null }], rid));
+    ex = await ejercicios(rid);
+    assert.deepEqual(ex.map((e) => e.warmup), ['auto', null]);
+
+    // El miembro no lo cambia ni por sync_push ni por la función del entrenador; otro gimnasio y sin sesión, tampoco.
+    const later = iso(new Date(Date.now() + 60000));
+    await s.rpc(ana, 'sync_push', { p_changes: { tables: { routine_exercises: [{ ...base, id: ex[0].id, routine_id: rid, exercise_id: '0043', position: 0, progression: 'double', warmup: 'off', created_at: later, updated_at: later }] } } });
+    assert.equal((await ejercicios(rid))[0].warmup, 'auto');
+    const cambio = rutina([{ ...base, exercise_id: '0043', warmup: 'off' }], rid);
+    await assert.rejects(s.rpc(ana, 'trainer_save_routine', cambio), /Solo para entrenadores/);
+    await assert.rejects(s.rpc(otroCoach, 'trainer_save_routine', cambio), /Solo para entrenadores/);
+    await assert.rejects(s.rpc(null, 'trainer_save_routine', cambio), /Inicia sesión/);
+
+    // Lo propio sí se guarda, pero solo con valores que existen. El ajuste, igual.
+    const t = iso();
+    const we = (id: string, warmup: string) => ({ ...we1, id, workout_id: 'wb', warmup, created_at: t, updated_at: t });
+    await s.rpc(beto, 'sync_push', { p_changes: { tables: { workout_exercises: [we('wb1', 'manual'), we('wb2', 'x'.repeat(5000))] }, settings: { onboarded: '1', warmup_mode: 'off' }, settings_updated_at: later } });
+    const saved = await s.db.query<{ warmup: string | null }>(`select warmup from workout_exercises where id in ('wb1', 'wb2') order by id`);
+    assert.deepEqual(saved.rows.map((r) => r.warmup), ['manual', null]);
+    const ajustes = async () => (await s.db.query<{ settings: Record<string, string> }>(`select settings from profiles where id = $1`, [beto])).rows[0].settings;
+    assert.equal((await ajustes()).warmup_mode, 'off');
+    await s.rpc(beto, 'sync_push', { p_changes: { tables: {}, settings: { onboarded: '1', warmup_mode: 'siempre' }, settings_updated_at: later } });
+    assert.deepEqual(await ajustes(), { onboarded: '1' });
+    await s.rpc(coach, 'trainer_delete_routine', { p_member: ana, p_routine_id: rid });
+  });
+
   await test('Ataque 9 (fuerza bruta): 5 códigos malos y espera 15 minutos; queda registrado', async () => {
     const intruso = await s.signUp('intruso@x.co', 'Intruso');
     for (let i = 0; i < 5; i++) assert.match((await s.rpc<{ error: string }>(intruso, 'join_gym', { p_code: `MAL${i}AA` })).error, /no existe/);

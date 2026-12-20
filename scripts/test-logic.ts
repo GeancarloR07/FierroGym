@@ -66,14 +66,14 @@ test('Sin historial: N series vacías', () => {
     { type: 'normal', weightKg: null, reps: null },
   ]);
 });
-test('Con historial: copia calentamiento y rellena hasta las series de la rutina', () => {
+test('Con historial: rellena hasta las series de la rutina y NO copia las aproximaciones', () => {
   const s = buildSets(prev, 3);
-  assert.equal(s.length, 4);
-  assert.equal(s[0].type, 'warmup');
-  assert.deepEqual(s.slice(1).map((x) => x.reps), [8, 7, 7]);
+  assert.ok(s.every((x) => x.type === 'normal'));
+  assert.deepEqual(s.map((x) => x.reps), [8, 7, 7]);
+  assert.equal(buildSets([prev[0]], 2).length, 2, 'solo aproximaciones = sin historial');
 });
 test('Con historial y menos series en la rutina: recorta', () => {
-  assert.equal(buildSets(prev, 1).length, 2);
+  assert.equal(buildSets(prev, 1).length, 1);
 });
 test('“La vez pasada” empareja por tipo y orden', () => {
   const today = [{ type: 'warmup' as const }, { type: 'normal' as const }, { type: 'normal' as const }];
@@ -227,6 +227,111 @@ test('Madrugador y entrenos por mes', () => {
   assert.equal(s.earlyWorkouts, 2);
   assert.equal(s.lateWorkouts, 1);
   assert.equal(s.maxMonthWorkouts, 3);
+});
+
+// ── Aproximación (fase 5.1) ──
+import { firstForMuscle, nextWarmup, parseWarmupMode, resolveWarmupMode, suggestWarmups, warmupSummary } from '../src/lib/warmup';
+type WarmOpts = Parameters<typeof suggestWarmups>[0];
+const BARRA: Omit<WarmOpts, 'workKg'> = { kind: 'comp', equipment: 'Barra', barbell: true, gym: DEFAULT_GYM.kg, unit: 'kg', firstForMuscle: true };
+const MANCUERNAS = { ...BARRA, equipment: 'Mancuernas', barbell: false };
+const MAQUINA = { ...BARRA, equipment: 'Máquina', barbell: false };
+const warm = (workKg: number | null, o: Partial<WarmOpts> = {}) => suggestWarmups({ ...BARRA, ...o, workKg }).map((w) => [Math.round(w.kg * 100) / 100, w.reps]);
+const warmLb = (lb: number, o: Partial<WarmOpts> = {}) =>
+  suggestWarmups({ ...BARRA, ...o, gym: DEFAULT_GYM.lb, unit: 'lb', workKg: toKg(lb, 'lb') }).map((w) => [Math.round(fromKg(w.kg, 'lb') * 100) / 100, w.reps]);
+
+test('Aproximación: compuesto pesado y primero del músculo → 50 % × 8 y 75 % × 3', () => {
+  assert.deepEqual(warm(100), [[50, 8], [75, 3]]);
+  assert.deepEqual(warm(140), [[70, 8], [105, 3]]);
+  assert.deepEqual(warm(60), [[30, 8], [45, 3]], '60 kg ya es pesado');
+});
+test('Aproximación: compuesto pesado con el músculo ya caliente → solo 70 % × 3', () => {
+  assert.deepEqual(warm(100, { firstForMuscle: false }), [[70, 3]]);
+  assert.deepEqual(warm(140, { ...MAQUINA, firstForMuscle: false }), [[97.5, 3]], 'máquina: pasos de 2,5 kg');
+});
+test('Aproximación: compuesto de menos de 60 kg → 1 serie al 50 %', () => {
+  assert.deepEqual(warm(57.5), [[27.5, 8]], '28,75 no se puede armar: el más cercano por debajo');
+  assert.deepEqual(warm(50, { firstForMuscle: false }), [[25, 8]]);
+});
+test('Aproximación: si el 50 % es menos que la barra → barra sola × 10', () => {
+  assert.deepEqual(warm(30), [[20, 10]]);
+  assert.deepEqual(warm(22), [], 'la barra ya es más del 90 % del trabajo');
+});
+test('Aproximación: aislamiento solo si es el primero del músculo', () => {
+  assert.deepEqual(warm(20, { ...MANCUERNAS, kind: 'iso' }), [[10, 10]]);
+  assert.deepEqual(warm(20, { ...MANCUERNAS, kind: 'iso', firstForMuscle: false }), []);
+});
+test('Aproximación: nada en cardio, barra sola, poco peso, sin peso o con el propio cuerpo', () => {
+  assert.deepEqual(warm(100, { kind: 'cardio' }), []);
+  assert.deepEqual(warm(20), []);
+  assert.deepEqual(warm(9, MANCUERNAS), []);
+  assert.deepEqual(warm(null), []);
+  for (const equipment of ['Peso corporal', 'Con lastre', 'Asistido']) assert.deepEqual(warm(40, { ...MAQUINA, equipment }), [], equipment);
+});
+test('Aproximación con mancuernas: pasos de 2 kg o 5 lb', () => {
+  assert.deepEqual(warm(26, MANCUERNAS), [[12, 8]], '13 empata: el más liviano');
+  assert.deepEqual(warmLb(50, MANCUERNAS), [[25, 8]]);
+});
+test('Aproximación en libras: 225 lb, y pesado desde 135 lb', () => {
+  assert.deepEqual(warmLb(225), [[110, 8], [170, 3]], '112,5 → 110 y 168,75 → 170');
+  assert.equal(warmLb(135).length, 2);
+  assert.equal(warmLb(130).length, 1);
+});
+test('Aproximación: solo pesos que se pueden armar con los discos que hay', () => {
+  const gym: GymConfig = { unit: 'kg', bar: 20, plates: [{ weight: 20, pairs: 3 }, { weight: 10, pairs: 1 }] };
+  assert.deepEqual(warm(100, { gym }), [[40, 8], [80, 3]]);
+});
+test('Aproximación: NINGÚN caso sugiere más de 2; siempre suben, se pueden armar y quedan bajo el 90 %', () => {
+  const pocos: GymConfig = { unit: 'kg', bar: 15, plates: [{ weight: 20, pairs: 2 }, { weight: 5, pairs: 1 }] };
+  const sinDiscos: GymConfig = { unit: 'kg', bar: 20, plates: [] };
+  let cases = 0;
+  const seen = new Set<number>();
+  for (const gym of [DEFAULT_GYM.kg, DEFAULT_GYM.lb, pocos, sinDiscos])
+    for (const unit of ['kg', 'lb'] as const)
+      for (const kind of ['comp', 'iso', 'cardio'] as const)
+        for (const equipment of ['Barra', 'Smith', 'Mancuernas', 'Máquina', 'Polea', 'Peso corporal', 'Asistido'])
+          for (const first of [true, false])
+            for (let workKg = 0; workKg <= 300; workKg += 7.25) {
+              const barbell = equipment === 'Barra' || equipment === 'Smith';
+              const s = suggestWarmups({ workKg, kind, equipment, barbell, gym, unit, firstForMuscle: first });
+              const id = `${workKg} kg ${kind} ${equipment} ${unit} primero=${first}`;
+              assert.ok(s.length <= 2, id);
+              s.forEach((w, i) => {
+                assert.ok(w.kg > (s[i - 1]?.kg ?? 0) && w.kg < workKg * 0.9 && w.reps > 0, id);
+                if (barbell) assert.notEqual(solvePlates(w.kg, gym).kind, 'closest', `se puede armar: ${id}`);
+              });
+              seen.add(s.length);
+              cases++;
+            }
+  assert.ok(cases > 10000);
+  assert.deepEqual([...seen].sort(), [0, 1, 2]);
+});
+test('¿Primero del músculo? Sentadilla calienta la prensa y la extensión, pero no el pecho', () => {
+  const ex = (target: string, started = false, kind: 'comp' | 'cardio' = 'comp') => ({ target, started, kind });
+  const day = [ex('Glúteos'), ex('Pectorales'), ex('Glúteos'), ex('Cuádriceps')];
+  assert.deepEqual(day.map((_, i) => firstForMuscle(day, i)), [true, true, false, false]);
+  assert.equal(firstForMuscle([ex('Glúteos'), ex('Glúteos', true)], 0), false, 'si empezó por el segundo, el músculo ya está caliente');
+  assert.equal(firstForMuscle([ex(''), ex('')], 1), true, 'sin músculo definido no se adivina');
+});
+test('"+ Aproximación": a mitad de camino entre la última y el trabajo, sin tope', () => {
+  const next = (workKg: number | null, lastKg: number | null, o = {}) => nextWarmup({ ...BARRA, ...o, workKg, lastKg });
+  assert.deepEqual(next(100, null), { kg: 50, reps: 8 });
+  assert.deepEqual(next(100, 75), { kg: 87.5, reps: 3 });
+  assert.deepEqual(next(20, null), { kg: 20, reps: 8 }, 'barra sola');
+  assert.deepEqual(next(100, 100), { kg: 100, reps: 3 }, 'nunca se pasa del trabajo');
+  assert.deepEqual(next(null, null), { kg: null, reps: 8 }, 'sin peso todavía: lo pone el usuario');
+  assert.deepEqual(next(null, null, { equipment: 'Peso corporal', barbell: false }), { kg: null, reps: 8 });
+});
+test('Modo de aproximación: el del entrenador gana; valores raros se ignoran', () => {
+  assert.equal(resolveWarmupMode(null, 'auto'), 'auto');
+  assert.equal(resolveWarmupMode('off', 'auto'), 'off');
+  assert.equal(resolveWarmupMode('auto', 'off'), 'auto');
+  assert.equal(parseWarmupMode('hola'), null);
+});
+test('Resumen de la fila plegada', () => {
+  const s = [{ weightKg: 50, done: false }, { weightKg: 75, done: false }];
+  assert.equal(warmupSummary(s, 'kg'), '2 · 50 → 75 kg');
+  assert.equal(warmupSummary([{ ...s[0], done: true }, s[1]], 'kg'), '1 de 2 · 50 → 75 kg');
+  assert.equal(warmupSummary([{ weightKg: null, done: false }], 'kg'), '1');
 });
 
 console.log(`\n${passed} pruebas pasaron`);

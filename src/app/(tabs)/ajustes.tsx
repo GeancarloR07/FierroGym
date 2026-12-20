@@ -11,10 +11,17 @@ import { ask, notify } from '@/lib/ask';
 import { pickBackupText, shareBackupFile } from '@/lib/backup-file';
 import { EXPERIENCE_LABEL, recommendedRest, formatClock, type Experience } from '@/lib/rest';
 import { formatNumber, type Unit } from '@/lib/units';
+import type { WarmupMode } from '@/lib/warmup';
 import { useRestTimer } from '@/state/rest-timer';
 import { useSettings } from '@/state/settings';
 import { colors, spacing } from '@/theme';
 import { useSync } from '@/sync/provider';
+
+const WARMUP_OPTIONS: { mode: WarmupMode; title: string; detail: string }[] = [
+  { mode: 'auto', title: 'Sugerir', detail: 'La app propone hasta 2, según el peso de hoy' },
+  { mode: 'manual', title: 'Solo cuando las agregue', detail: 'Con "+ Aproximación" en las opciones del ejercicio' },
+  { mode: 'off', title: 'Nunca', detail: 'No aparecen en el entreno' },
+];
 
 export default function Ajustes() {
   const sync = useSync();
@@ -148,6 +155,16 @@ export default function Ajustes() {
           accessibilityLabel="Registrar RIR"
         />
       </Row>
+
+      <SectionLabel>Series de aproximación</SectionLabel>
+      <View style={{ paddingHorizontal: spacing[4], gap: spacing[2] }}>
+        {WARMUP_OPTIONS.map((o) => (
+          <Option key={o.mode} title={o.title} detail={o.detail} selected={settings.warmupMode === o.mode} onPress={() => update('warmup_mode', o.mode)} />
+        ))}
+      </View>
+      <Txt variant="caption" style={{ paddingHorizontal: spacing[4], paddingTop: spacing[2] }}>
+        Son para llegar listo al peso de trabajo. No cuentan para récords ni volumen. Si tu entrenador fijó otra cosa en un ejercicio, eso manda.
+      </Txt>
 
       <SectionLabel>Fin del descanso</SectionLabel>
       <Row>

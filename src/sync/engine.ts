@@ -48,6 +48,7 @@ export const SYNC_SETTINGS = [
   'rest_vibrate',
   'reeval_weeks',
   'tips_seen',
+  'warmup_mode',
 ];
 
 const PUSH_CHUNK = 400;

@@ -9,6 +9,8 @@ export type CloudRoutineExercise = {
   rest_seconds: number | null;
   increment_kg: number | null;
   progression: 'double' | 'none';
+  /** Falta si el servidor todavía no tiene la migración 0005. */
+  warmup?: string | null;
 };
 
 export type CloudRoutine = {

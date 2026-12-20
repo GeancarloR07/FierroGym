@@ -1,10 +1,11 @@
 export type SetType = 'normal' | 'warmup' | 'drop' | 'failure';
 
-export const SET_TYPES: SetType[] = ['normal', 'warmup', 'drop', 'failure'];
+// La aproximación va de última: al marcarla, la serie se pasa a la fila de aproximación.
+export const SET_TYPES: SetType[] = ['normal', 'drop', 'failure', 'warmup'];
 
 export const SET_TYPE_LABEL: Record<SetType, { short: string; long: string }> = {
   normal: { short: '', long: 'Normal' },
-  warmup: { short: 'C', long: 'Calentamiento' },
+  warmup: { short: 'C', long: 'Aproximación' },
   drop: { short: 'D', long: 'Drop set' },
   failure: { short: 'F', long: 'Al fallo' },
 };
@@ -18,25 +19,25 @@ export type DraftSet = { type: SetType; weightKg: number | null; reps: number | 
 
 /**
  * Arma las series de un ejercicio para el entreno de hoy.
- * - Si hay una sesión anterior, copia su estructura (calentamientos, drops…) con sus pesos y reps:
+ * - Si hay una sesión anterior, copia su estructura (normales, drops…) con sus pesos y reps:
  *   así una serie repetida se registra con un solo toque.
- * - Las series de trabajo (no calentamiento) se ajustan a `targetSets` de la rutina,
+ * - Las aproximaciones NO se copian: se calculan con el peso de hoy (`lib/warmup.ts`).
+ * - Las series de trabajo se ajustan a `targetSets` de la rutina,
  *   repitiendo la última si faltan.
  * - Sin historial: `targetSets` series vacías.
  */
 export function buildSets(prev: PrevSet[], targetSets: number): DraftSet[] {
-  if (prev.length === 0) {
+  const work = prev.filter((s) => s.type !== 'warmup');
+  if (work.length === 0) {
     return Array.from({ length: Math.max(1, targetSets) }, () => ({ type: 'normal', weightKg: null, reps: null }));
   }
-  const warmups = prev.filter((s) => s.type === 'warmup');
-  const work = prev.filter((s) => s.type !== 'warmup');
   const want = Math.max(1, targetSets || work.length);
-  const out: DraftSet[] = warmups.map((s) => ({ ...s }));
+  const out: DraftSet[] = [];
   // Si faltan series, se repite la última serie NORMAL (no un drop ni una al fallo).
   const filler = [...work].reverse().find((s) => s.type === 'normal') ?? work[work.length - 1];
   for (let i = 0; i < want; i++) {
     const src = work[i] ?? filler;
-    out.push(src ? { ...src } : { type: 'normal', weightKg: null, reps: null });
+    out.push({ ...src });
   }
   return out;
 }
@@ -55,7 +56,7 @@ export function previousFor(
   return prev.filter((s) => s.type === t)[nth] ?? null;
 }
 
-/** Volumen total (kg × reps) de las series completadas, sin calentamientos. */
+/** Volumen total (kg × reps) de las series completadas, sin aproximaciones. */
 export function volumeKg(sets: { type: SetType; weightKg: number | null; reps: number | null; done: boolean }[]): number {
   return sets
     .filter((s) => s.done && s.type !== 'warmup')

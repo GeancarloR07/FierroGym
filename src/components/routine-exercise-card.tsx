@@ -4,6 +4,7 @@ import { getExercise } from '@/data/exercises';
 import { defaultIncrementKg, INCREMENT_OPTIONS, type Progression } from '@/lib/progression';
 import { formatClock, recommendedRest, type Experience } from '@/lib/rest';
 import { formatNumber, fromKg, toKg, type Unit } from '@/lib/units';
+import type { WarmupMode } from '@/lib/warmup';
 import { colors, radius, spacing } from '@/theme';
 import { MiniStepper } from './mini-stepper';
 import { Chip, ExerciseThumb, IconButton, Txt } from './ui';
@@ -16,9 +17,18 @@ export type RoutineItem = {
   restSeconds: number | null;
   incrementKg: number | null;
   progression: Progression;
+  warmup: WarmupMode | null;
 };
 
-export type RoutineItemPatch = Partial<Pick<RoutineItem, 'sets' | 'repMin' | 'repMax' | 'restSeconds' | 'incrementKg' | 'progression'>>;
+export type RoutineItemPatch = Partial<Pick<RoutineItem, 'sets' | 'repMin' | 'repMax' | 'restSeconds' | 'incrementKg' | 'progression' | 'warmup'>>;
+
+// Un toque pasa al siguiente. null = lo que el miembro tenga en sus ajustes.
+const WARMUP_CHOICES: { mode: WarmupMode | null; label: string; detail: string }[] = [
+  { mode: null, label: 'Su ajuste', detail: 'Como lo tenga el miembro en sus ajustes' },
+  { mode: 'auto', label: 'Sugerir', detail: 'La app le propone hasta 2, según el peso' },
+  { mode: 'manual', label: 'A mano', detail: 'Solo si el miembro las agrega' },
+  { mode: 'off', label: 'Nunca', detail: 'No le salen en este ejercicio' },
+];
 
 /**
  * Un ejercicio dentro de una rutina, con sus reglas: series, rango de reps, descanso
@@ -32,6 +42,7 @@ export function RoutineExerciseCard({
   experience,
   readOnly,
   restHint = 'Sugerido según tu experiencia',
+  showWarmup,
   onChange,
   onMove,
   onRemove,
@@ -43,6 +54,8 @@ export function RoutineExerciseCard({
   experience: Experience;
   readOnly?: boolean;
   restHint?: string;
+  /** Modo de aproximación por ejercicio: solo lo fija el entrenador. */
+  showWarmup?: boolean;
   onChange: (patch: RoutineItemPatch) => void;
   onMove: (dir: -1 | 1) => void;
   onRemove: () => void;
@@ -56,6 +69,8 @@ export function RoutineExerciseCard({
   const nearest = options.reduce((best, o) => (Math.abs(o - incShown) < Math.abs(best - incShown) ? o : best), options[0]);
   const nextInc = options[(options.indexOf(nearest) + 1) % options.length];
   const auto = item.progression !== 'none';
+  const warmupAt = Math.max(0, WARMUP_CHOICES.findIndex((c) => c.mode === item.warmup));
+  const warmup = WARMUP_CHOICES[warmupAt];
 
   return (
     <View style={styles.card}>
@@ -109,6 +124,19 @@ export function RoutineExerciseCard({
             ) : null}
             <Chip label={auto ? 'Auto' : 'Manual'} selected={auto} onPress={() => onChange({ progression: auto ? 'none' : 'double' })} />
           </View>
+          {showWarmup ? (
+            <View style={styles.row}>
+              <View style={{ flex: 1 }}>
+                <Txt variant="label">Aproximación</Txt>
+                <Txt variant="caption">{warmup.detail}</Txt>
+              </View>
+              <Chip
+                label={warmup.label}
+                selected={warmup.mode != null}
+                onPress={() => onChange({ warmup: WARMUP_CHOICES[(warmupAt + 1) % WARMUP_CHOICES.length].mode })}
+              />
+            </View>
+          ) : null}
         </>
       )}
     </View>
