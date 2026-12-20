@@ -190,10 +190,115 @@ async function main() {
   await backup.importData(db, parsed);
   assert.equal((await repo.listHistory(db)).length, before2.length);
 
+  await testWarmups(db, repo, progress);
+
   const outbox = await (db as unknown as FakeDb).getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM outbox');
   assert.ok(outbox!.n > 20, 'cada cambio queda en la cola para sincronizar');
 
   console.log(`✓ Flujo completo de base de datos OK (${outbox!.n} cambios en la cola de sincronización)`);
+}
+
+/** Las aproximaciones se guardan en orden y no cuentan en ninguna estadística. */
+async function testWarmups(db: never, repo: typeof import('../src/db/repo'), progress: typeof import('../src/db/progress')) {
+  const EX = '0047'; // press inclinado: nadie lo ha usado en las pruebas de arriba
+  const now = new Date();
+  const stats = async () => ({
+    records: (await progress.allRecords(db)).length,
+    sessions: (await progress.exerciseSessions(db, EX)).map((s) => s.sets.length),
+    week: (await progress.weekMuscles(db)).sets,
+    motivation: await progress.motivationStats(db, 3),
+    month: await progress.monthSummary(db, now.getFullYear(), now.getMonth()),
+    report: await progress.report(db, 90),
+  });
+  assert.equal((await repo.getSettings(db)).warmupMode, 'auto', 'por defecto, sugerir');
+  await repo.setSetting(db, 'warmup_mode', 'manual');
+  assert.equal((await repo.getSettings(db)).warmupMode, 'manual');
+  await repo.setSetting(db, 'warmup_mode', 'cualquier cosa');
+  assert.equal((await repo.getSettings(db)).warmupMode, 'auto');
+
+  const bench = async (w: string) => (await repo.getWorkout(db, w))!.exercises[0];
+  // Una sesión previa, para que un récord falso se note.
+  const w0 = await repo.startWorkout(db, null);
+  await repo.addWorkoutExercises(db, w0, [EX]);
+  for (const s of (await bench(w0)).sets) await repo.updateSet(db, s.id, { weightKg: 100, reps: 5, done: true });
+  await repo.finishWorkout(db, w0);
+
+  const w = await repo.startWorkout(db, null);
+  await repo.addWorkoutExercises(db, w, [EX]);
+  let ex = await bench(w);
+  assert.equal(ex.warmup, null);
+  await repo.addWarmups(db, ex.id, [{ id: 'ap1', weightKg: 50, reps: 8 }, { id: 'ap2', weightKg: 75, reps: 3 }]);
+  await repo.addWarmups(db, ex.id, [{ id: 'ap3', weightKg: 87.5, reps: 3 }]);
+  ex = await bench(w);
+  assert.deepEqual(ex.sets.map((s) => s.type), ['warmup', 'warmup', 'warmup', 'normal', 'normal', 'normal'], 'van antes de las de trabajo');
+  assert.deepEqual(ex.sets.slice(0, 3).map((s) => s.id), ['ap1', 'ap2', 'ap3']);
+  assert.deepEqual(ex.sets.map((s) => s.position), [0, 1, 2, 3, 4, 5]);
+
+  // Una aproximación absurda (500 kg): si alguna consulta la contara, se notaría.
+  const work = ex.sets.filter((s) => s.type === 'normal');
+  for (const s of work) await repo.updateSet(db, s.id, { weightKg: 100, reps: 5, done: true });
+  await repo.finishWorkout(db, w);
+  const without = await stats();
+  const histWithout = (await repo.listHistory(db)).find((h) => h.id === w)!;
+  await (db as unknown as FakeDb).runAsync("UPDATE sets SET deleted_at = NULL, done = 1, weight_kg = 500, reps = 20 WHERE id IN ('ap1', 'ap2', 'ap3')");
+  const histWith = (await repo.listHistory(db)).find((h) => h.id === w)!;
+  assert.equal((await repo.getWorkout(db, w))!.exercises[0].sets.length, 6, 'las aproximaciones sí quedaron en el entreno');
+  const { from: _f, to: _t, ...r0 } = without.report;
+  const after = await stats();
+  const { from: _f2, to: _t2, ...r1 } = after.report;
+  assert.deepEqual({ ...after, report: r1 }, { ...without, report: r0 }, 'récords, volumen, logros, mes y mapa muscular no cambian');
+  assert.deepEqual(histWith, histWithout, 'el historial no las cuenta');
+  assert.equal(histWith.sets, 3);
+
+  // La próxima vez no se copian; y un día de solo aproximaciones no borra el peso de trabajo anterior.
+  const w2 = await repo.startWorkout(db, null);
+  await repo.addWorkoutExercises(db, w2, [EX]);
+  ex = await bench(w2);
+  assert.deepEqual(ex.sets.map((s) => [s.type, s.weightKg]), [['normal', 100], ['normal', 100], ['normal', 100]]);
+  await repo.addWarmups(db, ex.id, [{ id: 'ap4', weightKg: 50, reps: 8 }]);
+  await repo.updateSet(db, 'ap4', { done: true });
+  await repo.finishWorkout(db, w2);
+  const w3 = await repo.startWorkout(db, null);
+  await repo.addWorkoutExercises(db, w3, [EX]);
+  ex = await bench(w3);
+  assert.equal(ex.sets[0].weightKg, 100);
+
+  // Quitar: borra las pendientes, deja las hechas y no vuelve a sugerir hoy. "Agregar serie" copia la de trabajo.
+  await repo.addWarmups(db, ex.id, [{ id: 'ap5', weightKg: 50, reps: 8 }, { id: 'ap6', weightKg: 75, reps: 3 }]);
+  await repo.updateSet(db, 'ap5', { done: true });
+  await repo.clearWarmups(db, ex.id);
+  ex = await bench(w3);
+  assert.deepEqual(ex.sets.filter((s) => s.type === 'warmup').map((s) => s.id), ['ap5']);
+  assert.equal(ex.warmup, 'manual');
+  const extra = await repo.addSet(db, ex.id);
+  const added = (await bench(w3)).sets.at(-1)!;
+  assert.deepEqual([added.id, added.type, added.weightKg], [extra, 'normal', 100]);
+  await repo.discardWorkout(db, w3);
+  console.log('✓ Aproximaciones: en orden, sin copiarse y sin contar en ninguna estadística');
+}
+
+/** Un celular con la versión 5 se actualiza sin perder nada. */
+async function testMigrationV6() {
+  const { migrate, SCHEMA_VERSION } = require('../src/db/schema') as typeof import('../src/db/schema');
+  const repo = require('../src/db/repo') as typeof import('../src/db/repo');
+  const raw = new FakeDb();
+  const db = raw as never;
+  await migrate(db);
+  // Vuelve a dejar la base como estaba en la versión 5, con datos.
+  await raw.execAsync('ALTER TABLE routine_exercises DROP COLUMN warmup; ALTER TABLE workout_exercises DROP COLUMN warmup; PRAGMA user_version = 5;');
+  const t = new Date().toISOString();
+  await raw.runAsync("INSERT INTO routines (id, name, created_at, updated_at) VALUES ('r', 'Pecho', ?, ?)", t, t);
+  await raw.runAsync("INSERT INTO routine_exercises (id, routine_id, exercise_id, position, sets, created_at, updated_at) VALUES ('re', 'r', '0025', 0, 4, ?, ?)", t, t);
+  await migrate(db);
+  assert.equal((await raw.getFirstAsync<{ user_version: number }>('PRAGMA user_version'))!.user_version, 6);
+  assert.equal(SCHEMA_VERSION, 6);
+  const r = (await repo.getRoutine(db, 'r'))!;
+  assert.deepEqual([r.name, r.exercises[0].sets, r.exercises[0].warmup], ['Pecho', 4, null]);
+  // Lo que fijó el entrenador en la rutina pasa al entreno.
+  await raw.runAsync("UPDATE routine_exercises SET warmup = 'off' WHERE id = 're'");
+  const w = await repo.startWorkout(db, 'r');
+  assert.equal((await repo.getWorkout(db, w))!.exercises[0].warmup, 'off');
+  console.log('✓ Migración 5 → 6 conserva los datos');
 }
 
 async function testSessionStorage() {
@@ -219,7 +324,7 @@ async function testSessionStorage() {
   console.log('✓ La sesión se guarda cifrada (AES-256, llave en el almacenamiento seguro)');
 }
 
-main().then(testSessionStorage).catch((e) => {
+main().then(testMigrationV6).then(testSessionStorage).catch((e) => {
   console.error(e);
   process.exit(1);
 });

@@ -17,7 +17,7 @@ async function track(db: SQLiteDatabase, table: string, id: string, op: 'insert'
 
 type DoneSetRow = { exerciseId: string; workoutId: string; date: string; type: SetType; weightKg: number | null; reps: number | null };
 
-/** Todas las series completadas de entrenos terminados (sin calentamientos), en orden. */
+/** Todas las series completadas de entrenos terminados (sin aproximaciones), en orden. */
 async function doneSets(db: SQLiteDatabase, exerciseId?: string, beforeWorkoutId?: string): Promise<DoneSetRow[]> {
   return db.getAllAsync<DoneSetRow>(
     `SELECT we.exercise_id AS exerciseId, w.id AS workoutId, w.started_at AS date,

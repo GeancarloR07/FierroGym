@@ -1,3 +1,4 @@
+import { randomUUID } from 'expo-crypto';
 import * as Haptics from 'expo-haptics';
 import { router, Stack, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
@@ -13,6 +14,8 @@ import { getExercise, prefetchGifs, type Exercise } from '@/data/exercises';
 import { bestBefore, exerciseSessions } from '@/db/progress';
 import {
   addSet,
+  addWarmups,
+  clearWarmups,
   deleteSet,
   discardWorkout,
   finishWorkout,
@@ -31,8 +34,10 @@ import {
 } from '@/db/repo';
 import { nextSetType, previousFor, SET_TYPE_LABEL, type PrevSet } from '@/lib/prefill';
 import { doubleProgression, e1rm, estimateMinutes, stagnation, type Suggestion } from '@/lib/progression';
-import { formatClock, formatDuration, resolveRest } from '@/lib/rest';
+import type { GymConfig } from '@/lib/plates';
+import { formatClock, formatDuration, resolveRest, WARMUP_REST } from '@/lib/rest';
 import { formatNumber, formatWeight, fromKg, toKg, weightStep, type Unit } from '@/lib/units';
+import { firstForMuscle, nextWarmup, resolveWarmupMode, suggestWarmups, warmupSummary, type WarmupMode } from '@/lib/warmup';
 import { useSafeKeepAwake } from '@/state/keep-awake';
 import { useRestTimer } from '@/state/rest-timer';
 import { useSettings } from '@/state/settings';
@@ -48,6 +53,11 @@ type Data = {
   suggestions: Record<string, Suggestion>;
 };
 type Focus = { weId: string; setId: string } | null;
+type Values = { weightKg: number | null; reps: number | null; rir: number | null };
+
+const isWarmup = (s: { type: SetRow['type'] }) => s.type === 'warmup';
+/** Primera serie de trabajo sin hacer. Las aproximaciones no mandan en el orden: se hacen si el usuario las abre. */
+const pendingWork = (e: WorkoutExerciseRow, exceptId?: string) => e.sets.find((s) => !s.done && !isWarmup(s) && s.id !== exceptId);
 
 export default function Entreno() {
   useSafeKeepAwake();
@@ -63,9 +73,20 @@ export default function Entreno() {
   const [, tick] = useState(0);
   const focusRef = useRef<Focus>(null);
   focusRef.current = focus;
+  // Los cambios se guardan en fila: una aproximación recién creada se inserta antes de que llegue su primer cambio.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const enqueue = useCallback(<T,>(fn: () => Promise<T>): Promise<T> => {
+    const run = queue.current.then(fn);
+    queue.current = run.catch((e) => console.warn('No se pudo guardar un cambio del entreno', e));
+    return run;
+  }, []);
+  // Ids de las aproximaciones sugeridas que se acaban de guardar (por si llega otro toque antes de repintar).
+  const justSaved = useRef(new Map<string, SetRow[]>());
+  useEffect(() => justSaved.current.clear(), [data]);
   const unit = settings?.unit ?? 'kg';
 
   const load = useCallback(async () => {
+    await queue.current;
     const active = await getActiveWorkout(db);
     if (!active) {
       setData(null);
@@ -118,12 +139,13 @@ export default function Entreno() {
   const estimate = useMemo(() => {
     if (!data || !settings) return 0;
     return estimateMinutes(
-      data.exercises.map((we) => {
+      data.exercises.flatMap((we) => {
         const ex = getExercise(we.exerciseId);
-        return {
-          sets: we.sets.length,
+        const warm = we.sets.filter(isWarmup).length;
+        return [{ sets: warm, restSeconds: WARMUP_REST }, {
+          sets: we.sets.length - warm,
           restSeconds: ex ? resolveRest({ routineRest: we.restSeconds, exercisePref: data.restPrefs[we.exerciseId], kind: ex.kind, experience: settings.experience }) : 90,
-        };
+        }];
       }),
     );
   }, [data, settings]);
@@ -139,8 +161,9 @@ export default function Entreno() {
   }
 
   const { workout, exercises } = data;
-  const doneCount = exercises.reduce((n, e) => n + e.sets.filter((s) => s.done).length, 0);
-  const totalSets = exercises.reduce((n, e) => n + e.sets.length, 0);
+  const work = exercises.flatMap((e) => e.sets).filter((s) => !isWarmup(s));
+  const doneCount = work.filter((s) => s.done).length;
+  const totalSets = work.length;
 
   // Cambia una serie en pantalla al instante y la guarda en SQLite.
   function patchSet(weId: string, setId: string, patch: Partial<SetRow>) {
@@ -150,13 +173,54 @@ export default function Entreno() {
         exercises: d.exercises.map((e) => (e.id !== weId ? e : { ...e, sets: e.sets.map((s) => (s.id === setId ? { ...s, ...patch } : s)) })),
       },
     );
-    updateSet(db, setId, patch);
+    enqueue(() => updateSet(db, setId, patch)).catch(() => {});
+  }
+
+  /** Pone aproximaciones en pantalla al instante y las guarda. Devuelve las filas nuevas. */
+  function insertWarmups(we: WorkoutExerciseRow, drafts: { weightKg: number | null; reps: number | null }[]): SetRow[] {
+    const rows: SetRow[] = drafts.map((d) => ({ id: randomUUID(), position: 0, type: 'warmup', weightKg: d.weightKg, reps: d.reps, rir: null, done: false }));
+    setData((d) =>
+      d && {
+        ...d,
+        exercises: d.exercises.map((e) =>
+          e.id !== we.id ? e : { ...e, sets: [...e.sets.filter(isWarmup), ...rows, ...e.sets.filter((s) => !isWarmup(s))] },
+        ),
+      },
+    );
+    enqueue(() => addWarmups(db, we.id, rows)).catch(() => {});
+    return rows;
+  }
+
+  /** Las sugeridas solo existen en pantalla; al tocar una, se guardan todas y dejan de recalcularse. */
+  function saveSuggested(we: WorkoutExerciseRow, suggested: SetRow[]): SetRow[] {
+    const saved = justSaved.current.get(we.id) ?? insertWarmups(we, suggested);
+    justSaved.current.set(we.id, saved);
+    return saved;
+  }
+
+  function addWarmup(we: WorkoutExerciseRow, ex: Exercise, shown: SetRow[], suggested: boolean, workKg: number | null) {
+    const base = suggested ? saveSuggested(we, shown) : shown;
+    const next = nextWarmup({
+      workKg,
+      lastKg: base.at(-1)?.weightKg ?? null,
+      equipment: ex.equipment,
+      barbell: ex.barbell,
+      gym: settings!.gym,
+      unit,
+    });
+    const [row] = insertWarmups(we, [{ weightKg: next.kg, reps: next.reps }]);
+    setFocus({ weId: we.id, setId: row.id });
+  }
+
+  async function removeWarmups(we: WorkoutExerciseRow) {
+    await enqueue(() => clearWarmups(db, we.id));
+    await load();
   }
 
   function applySuggestion(we: WorkoutExerciseRow, s: NonNullable<Suggestion>) {
     let k = 0;
     for (const set of we.sets) {
-      if (set.done || set.type === 'warmup') continue;
+      if (set.done || isWarmup(set)) continue;
       if (s.kind === 'up-weight') patchSet(we.id, set.id, { weightKg: s.weightKg, reps: s.repMin });
       else if (s.kind === 'deload') patchSet(we.id, set.id, { weightKg: s.weightKg });
       else {
@@ -169,10 +233,17 @@ export default function Entreno() {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
   }
 
-  function complete(we: WorkoutExerciseRow, set: SetRow, values: { weightKg: number | null; reps: number | null; rir: number | null }) {
+  function complete(we: WorkoutExerciseRow, set: SetRow, values: Values) {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     patchSet(we.id, set.id, { ...values, done: true });
     const ex = getExercise(we.exerciseId);
+
+    // Aproximación: descanso corto, y sigue la próxima aproximación o la primera serie de trabajo.
+    if (isWarmup(set)) {
+      rest.start(WARMUP_REST, ex?.name ?? 'siguiente serie');
+      const next = we.sets.find((s) => isWarmup(s) && !s.done && s.id !== set.id) ?? pendingWork(we);
+      return setFocus(next ? { weId: we.id, setId: next.id } : firstPending(exercises));
+    }
 
     // Las series siguientes que siguen vacías heredan este peso y reps: la próxima es un solo toque.
     const idx0 = we.sets.indexOf(set);
@@ -183,7 +254,7 @@ export default function Entreno() {
     }
 
     // ¿Récord? Mejor 1RM estimado que todo lo anterior (y que lo de hoy).
-    if (ex && set.type !== 'warmup' && set.type !== 'drop') {
+    if (ex && set.type !== 'drop') {
       const v = e1rm(values.weightKg, values.reps);
       const before = data!.best[we.exerciseId] ?? 0;
       const today = Math.max(
@@ -219,36 +290,39 @@ export default function Entreno() {
     if (group.length > 1) {
       const order = isLastInRound ? group : group.slice(gi + 1);
       for (const e of order) {
-        const p = e.sets.find((s) => !s.done && s.id !== set.id);
+        const p = pendingWork(e, set.id);
         if (p) return setFocus({ weId: e.id, setId: p.id });
       }
     }
-    const sameNext = we.sets.find((s) => !s.done && s.id !== set.id);
+    const sameNext = pendingWork(we, set.id);
     if (sameNext) return setFocus({ weId: we.id, setId: sameNext.id });
-    const later = exercises.slice(exercises.indexOf(we) + 1).find((e) => e.sets.some((s) => !s.done));
-    const pending = later?.sets.find((s) => !s.done);
+    const later = exercises.slice(exercises.indexOf(we) + 1).find((e) => pendingWork(e));
+    const pending = later && pendingWork(later);
     setFocus(later && pending ? { weId: later.id, setId: pending.id } : null);
   }
 
   function nextLabelAfter(we: WorkoutExerciseRow, set: SetRow): string {
-    const next = we.sets.find((s) => !s.done && s.id !== set.id);
-    if (next) return getExercise(we.exerciseId)?.name ?? 'siguiente serie';
-    const later = exercises.slice(exercises.indexOf(we) + 1).find((e) => e.sets.some((s) => !s.done));
+    if (pendingWork(we, set.id)) return getExercise(we.exerciseId)?.name ?? 'siguiente serie';
+    const later = exercises.slice(exercises.indexOf(we) + 1).find((e) => pendingWork(e));
     return later ? getExercise(later.exerciseId)?.name ?? 'siguiente ejercicio' : 'terminar el entreno';
   }
 
   function terminar() {
     const pending = totalSets - doneCount;
+    const onlyWarmups = doneCount === 0 && exercises.some((e) => e.sets.some((s) => s.done));
     ask(
       '¿Terminar el entreno?',
-      doneCount === 0
-        ? 'No has completado ninguna serie. Si terminas, el entreno se descarta.'
-        : pending > 0
-          ? `Quedan ${pending} series sin completar; no se guardan.`
-          : 'Quedó todo registrado.',
+      onlyWarmups
+        ? 'Solo hiciste series de aproximación. Si terminas, el entreno se descarta.'
+        : doneCount === 0
+          ? 'No has completado ninguna serie. Si terminas, el entreno se descarta.'
+          : pending > 0
+            ? `Quedan ${pending} series sin completar; no se guardan.`
+            : 'Quedó todo registrado.',
       'Terminar',
       async () => {
         await rest.skip();
+        await queue.current;
         if (doneCount === 0) {
           await discardWorkout(db, workout.id);
           router.back();
@@ -265,6 +339,7 @@ export default function Entreno() {
   function descartar() {
     ask('¿Descartar este entreno?', 'Se borra todo lo que registraste hoy. No se puede deshacer.', 'Descartar', async () => {
       await rest.skip();
+      await queue.current;
       await discardWorkout(db, workout.id);
       router.back();
     }, { destructive: true });
@@ -272,6 +347,10 @@ export default function Entreno() {
 
   const elapsed = (Date.now() - new Date(workout.startedAt).getTime()) / 60000;
   const letters = supersetLetters(exercises);
+  const day = exercises.map((e) => {
+    const x = getExercise(e.exerciseId);
+    return { target: x?.target ?? '', kind: x?.kind ?? ('comp' as const), started: e.sets.some((s) => s.done && !isWarmup(s)) };
+  });
 
   return (
     <View style={{ flex: 1 }}>
@@ -293,7 +372,7 @@ export default function Entreno() {
           </View>
         </View>
 
-        <Tip id="entreno-tipos">Toca el número de una serie para marcarla como calentamiento, drop o al fallo. Mantenla presionada para borrarla.</Tip>
+        <Tip id="entreno-tipos">Toca el número de una serie para marcarla como drop, al fallo o aproximación. Mantenla presionada para borrarla.</Tip>
 
         {exercises.map((we, i) => {
           const ex = getExercise(we.exerciseId);
@@ -306,7 +385,7 @@ export default function Entreno() {
           });
           const prevGroup = exercises[i - 1]?.supersetGroup;
           const joined = !!we.supersetGroup && prevGroup === we.supersetGroup;
-          const suggestion = dismissed.includes(we.id) || we.sets.some((s) => s.done) ? null : data.suggestions[we.id];
+          const suggestion = dismissed.includes(we.id) || we.sets.some((s) => s.done && !isWarmup(s)) ? null : data.suggestions[we.id];
           return (
             <View key={we.id}>
               {joined ? (
@@ -320,6 +399,9 @@ export default function Entreno() {
                 we={we}
                 ex={ex}
                 unit={unit}
+                gym={settings.gym}
+                warmupMode={resolveWarmupMode(we.warmup, settings.warmupMode)}
+                firstOfMuscle={firstForMuscle(day, i)}
                 trackRir={settings.trackRir}
                 barStart={ex.barbell ? Math.round(fromKg(toKg(settings.gym.bar, settings.gym.unit), unit) * 100) / 100 : null}
                 note={data.notes[we.exerciseId] ?? ''}
@@ -341,13 +423,29 @@ export default function Entreno() {
                 }}
                 onApply={(s) => applySuggestion(we, s)}
                 onDismiss={() => setDismissed((d) => [...d, we.id])}
+                onWarmupPatch={(suggested, k, patch) => {
+                  const row = saveSuggested(we, suggested)[k];
+                  patchSet(we.id, row.id, patch);
+                  setFocus({ weId: we.id, setId: row.id });
+                }}
+                onWarmupComplete={(suggested, k, values) => {
+                  const rows = saveSuggested(we, suggested);
+                  complete({ ...we, sets: [...rows, ...we.sets] }, rows[k], values);
+                }}
+                onAddWarmup={(shown, suggested, workKg) => addWarmup(we, ex, shown, suggested, workKg)}
+                onRemoveWarmups={() => {
+                  setOpenMenu(null);
+                  removeWarmups(we);
+                }}
                 onAddSet={async () => {
-                  const id = await addSet(db, we.id);
+                  const id = await enqueue(() => addSet(db, we.id));
                   await load();
                   setFocus({ weId: we.id, setId: id });
                 }}
                 onDeleteSet={async (set) => {
-                  await deleteSet(db, set.id);
+                  // Al borrar la última aproximación no se vuelven a sugerir.
+                  if (isWarmup(set) && we.sets.filter(isWarmup).length === 1) await enqueue(() => clearWarmups(db, we.id));
+                  await enqueue(() => deleteSet(db, set.id));
                   await load();
                 }}
                 onRest={async (s) => {
@@ -391,7 +489,7 @@ export default function Entreno() {
 
 function firstPending(exercises: WorkoutExerciseRow[]): Focus {
   for (const e of exercises) {
-    const s = e.sets.find((x) => !x.done);
+    const s = pendingWork(e);
     if (s) return { weId: e.id, setId: s.id };
   }
   return null;
@@ -412,6 +510,9 @@ function ExerciseBlock(props: {
   we: WorkoutExerciseRow;
   ex: Exercise;
   unit: Unit;
+  gym: GymConfig;
+  warmupMode: WarmupMode;
+  firstOfMuscle: boolean;
   trackRir: boolean;
   barStart: number | null;
   note: string;
@@ -427,7 +528,12 @@ function ExerciseBlock(props: {
   onToggleMenu: () => void;
   onFocus: (setId: string) => void;
   onPatch: (setId: string, patch: Partial<SetRow>) => void;
-  onComplete: (set: SetRow, values: { weightKg: number | null; reps: number | null; rir: number | null }) => void;
+  onComplete: (set: SetRow, values: Values) => void;
+  /** Tocar una aproximación sugerida (todavía sin guardar): `suggested` son todas y `k` cuál. */
+  onWarmupPatch: (suggested: SetRow[], k: number, patch: Partial<SetRow>) => void;
+  onWarmupComplete: (suggested: SetRow[], k: number, values: Values) => void;
+  onAddWarmup: (shown: SetRow[], suggested: boolean, workKg: number | null) => void;
+  onRemoveWarmups: () => void;
   onUndo: (set: SetRow) => void;
   onApply: (s: NonNullable<Suggestion>) => void;
   onDismiss: () => void;
@@ -438,12 +544,49 @@ function ExerciseBlock(props: {
   onSuperset: () => void;
   onRemove: () => void;
 }) {
-  const { we, ex, unit } = props;
+  const { we, ex, unit, gym, warmupMode, firstOfMuscle } = props;
   const [editingNote, setEditingNote] = useState(false);
   const [noteText, setNoteText] = useState(props.note);
   useEffect(() => setNoteText(props.note), [props.note]);
   const range = we.repMin && we.repMax ? `${we.repMin}–${we.repMax} reps` : null;
   const bodyweight = ex.equipment === 'Peso corporal';
+
+  // Series de trabajo abajo; las de aproximación, en su propia fila plegada.
+  const work = we.sets.filter((s) => !isWarmup(s));
+  const saved = we.sets.filter(isWarmup);
+  const first = work.find((s) => s.type !== 'drop') ?? work[0];
+  const workKg = first ? (first.weightKg ?? previousFor(we.sets, we.sets.indexOf(first), we.previous)?.weightKg ?? null) : null;
+  const canSuggest = warmupMode === 'auto' && saved.length === 0 && !work.some((s) => s.done);
+  const suggested = useMemo<SetRow[]>(
+    () =>
+      canSuggest
+        ? suggestWarmups({ workKg, kind: ex.kind, equipment: ex.equipment, barbell: ex.barbell, gym, unit, firstForMuscle: firstOfMuscle }).map((w, k) => ({
+            id: `sugerida-${we.id}-${k}`,
+            position: k,
+            type: 'warmup',
+            weightKg: w.kg,
+            reps: w.reps,
+            rir: null,
+            done: false,
+          }))
+        : [],
+    [canSuggest, workKg, ex.kind, ex.equipment, ex.barbell, gym, unit, firstOfMuscle, we.id],
+  );
+  const isSuggested = saved.length === 0;
+  const warm = isSuggested ? suggested : saved;
+  const [warmOpen, setWarmOpen] = useState(false);
+
+  function toggleWarm() {
+    setWarmOpen(!warmOpen);
+    // Al abrir, queda lista la primera aproximación; al cerrar, la serie de trabajo.
+    const target = (warmOpen ? work : warm).find((s) => !s.done);
+    if (target) props.onFocus(target.id);
+  }
+
+  function addWarm() {
+    setWarmOpen(true);
+    props.onAddWarmup(warm, isSuggested && warm.length > 0, workKg);
+  }
 
   return (
     // Región común: los ejercicios de una superserie comparten fondo.
@@ -524,7 +667,7 @@ function ExerciseBlock(props: {
             <Chip
               label="Discos"
               onPress={() => {
-                const focused = we.sets.find((s) => s.id === props.focusSetId) ?? we.sets.find((s) => !s.done) ?? we.sets[0];
+                const focused = [...warm, ...work].find((s) => s.id === props.focusSetId) ?? work.find((s) => !s.done) ?? work[0];
                 const i = focused ? we.sets.indexOf(focused) : -1;
                 const lastDone = [...we.sets].reverse().find((s) => s.done && s.weightKg != null);
                 const kg = focused?.weightKg ?? (i >= 0 ? previousFor(we.sets, i, we.previous)?.weightKg : null) ?? lastDone?.weightKg ?? 0;
@@ -539,7 +682,78 @@ function ExerciseBlock(props: {
           {props.canSuperset || props.superset ? (
             <Chip label={props.superset ? 'Separar superserie' : 'Superserie con el siguiente'} onPress={props.onSuperset} />
           ) : null}
+          {warmupMode !== 'off' ? <Chip label="+ Aproximación" onPress={addWarm} /> : null}
+          {warm.some((s) => !s.done) ? <Chip label="Quitar aproximaciones" onPress={props.onRemoveWarmups} /> : null}
           <Chip label="Quitar ejercicio" onPress={props.onRemove} />
+        </View>
+      ) : null}
+
+      {/* Aproximación: discreta y plegada. Una sola línea dice cuántas y con qué peso. */}
+      {warm.length ? (
+        <View>
+          <Tap
+            onPress={toggleWarm}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: warmOpen }}
+            accessibilityLabel={`Series de aproximación: ${warmupSummary(warm, unit)}`}
+            style={styles.warmHead}
+            pressedStyle={{ opacity: 0.6 }}>
+            <Txt variant="caption" style={{ flex: 1 }}>
+              Aproximación · {warmupSummary(warm, unit)}
+            </Txt>
+            <Icon name={warmOpen ? 'up' : 'down'} size={16} color={colors.inkMuted} />
+          </Tap>
+          {warmOpen ? (
+            <>
+              {warm.map((set, k) => {
+                const prev = previousFor(warm, k, we.previous);
+                const focused = props.focusSetId === set.id && !set.done;
+                return (
+                  // La llave es el puesto: al guardar una sugerida cambia su id, pero la fila es la misma.
+                  <View key={k}>
+                    <SetLine
+                      set={set}
+                      number={SET_TYPE_LABEL.warmup.short}
+                      prev={prev}
+                      unit={unit}
+                      repsHint={null}
+                      focused={focused}
+                      bodyweight={bodyweight}
+                      isRecord={false}
+                      onPress={() => (set.done ? props.onUndo(set) : props.onFocus(set.id))}
+                      onCycleType={() => (isSuggested ? props.onFocus(set.id) : props.onPatch(set.id, { type: nextSetType(set.type) }))}
+                      onLongPress={() =>
+                        isSuggested
+                          ? ask('¿Quitar las aproximaciones?', 'Solo por hoy, en este ejercicio.', 'Quitar', props.onRemoveWarmups, { destructive: true })
+                          : ask('¿Borrar esta serie?', undefined, 'Borrar', () => props.onDeleteSet(set), { destructive: true })
+                      }
+                    />
+                    {focused ? (
+                      <SetEditor
+                        set={set}
+                        prev={prev}
+                        unit={unit}
+                        startWeight={props.barStart}
+                        repsHint={null}
+                        bodyweight={bodyweight}
+                        trackRir={false}
+                        onPatch={(patch) => (isSuggested ? props.onWarmupPatch(suggested, k, patch) : props.onPatch(set.id, patch))}
+                        onComplete={(v) => {
+                          // Con la última hecha, la fila se vuelve a plegar.
+                          if (warm.every((s) => s.done || s.id === set.id)) setWarmOpen(false);
+                          if (isSuggested) props.onWarmupComplete(suggested, k, v);
+                          else props.onComplete(set, v);
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                );
+              })}
+              {warmupMode !== 'off' ? (
+                <Button title="Aproximación" variant="ghost" icon="plus" onPress={addWarm} style={{ alignSelf: 'flex-start' }} />
+              ) : null}
+            </>
+          ) : null}
         </View>
       ) : null}
 
@@ -552,15 +766,14 @@ function ExerciseBlock(props: {
         <View style={styles.colCheck} />
       </View>
 
-      {we.sets.map((set, i) => {
-        const prev = previousFor(we.sets, i, we.previous);
-        const n = we.sets.slice(0, i + 1).filter((s) => s.type !== 'warmup').length;
+      {work.map((set, i) => {
+        const prev = previousFor(work, i, we.previous);
         const focused = props.focusSetId === set.id && !set.done;
         return (
           <View key={set.id}>
             <SetLine
               set={set}
-              number={set.type === 'warmup' ? SET_TYPE_LABEL.warmup.short : String(n)}
+              number={String(i + 1)}
               prev={prev}
               unit={unit}
               repsHint={we.repMax}
@@ -568,7 +781,11 @@ function ExerciseBlock(props: {
               bodyweight={bodyweight}
               isRecord={props.prSets.includes(set.id)}
               onPress={() => (set.done ? props.onUndo(set) : props.onFocus(set.id))}
-              onCycleType={() => props.onPatch(set.id, { type: nextSetType(set.type) })}
+              onCycleType={() => {
+                const type = nextSetType(set.type);
+                if (type === 'warmup') setWarmOpen(true); // la serie se pasa a esa fila: que se vea
+                props.onPatch(set.id, { type });
+              }}
               onLongPress={() =>
                 ask('¿Borrar esta serie?', undefined, 'Borrar', () => props.onDeleteSet(set), { destructive: true })
               }
@@ -621,6 +838,7 @@ function SetLine({
   onLongPress: () => void;
 }) {
   const typeShort = SET_TYPE_LABEL[set.type].short;
+  const warm = isWarmup(set);
   const w = set.weightKg ?? prev?.weightKg ?? null;
   const r = set.reps ?? prev?.reps ?? repsHint;
   const ghost = !set.done && set.weightKg == null && set.reps == null;
@@ -631,12 +849,12 @@ function SetLine({
       onPress={onPress}
       onLongPress={onLongPress}
       accessibilityRole="button"
-      accessibilityLabel={`Serie ${number}${set.done ? ', completada. Toca para desmarcar' : ''}${isRecord ? ', récord' : ''}`}
-      style={[styles.setLine, set.done && { backgroundColor: isRecord ? colors.oroTenue : colors.brasaTenue }, focused && { backgroundColor: colors.carbon }]}
+      accessibilityLabel={`${warm ? 'Aproximación' : `Serie ${number}`}${set.done ? ', completada. Toca para desmarcar' : ''}${isRecord ? ', récord' : ''}`}
+      style={[styles.setLine, set.done && { backgroundColor: isRecord ? colors.oroTenue : warm ? colors.yunque : colors.brasaTenue }, focused && { backgroundColor: colors.carbon }]}
       pressedStyle={{ backgroundColor: colors.acero }}>
       <Tap onPress={onCycleType} hitSlop={6} style={styles.colSet} pressedStyle={{ opacity: 0.5 }} accessibilityLabel={`Tipo de serie: ${SET_TYPE_LABEL[set.type].long}. Toca para cambiar`}>
         <View style={[styles.setNum, set.type !== 'normal' && { backgroundColor: colors.acero }]}>
-          <Txt variant="bodyStrong" style={{ fontVariant: ['tabular-nums'] }}>
+          <Txt variant="bodyStrong" style={[{ fontVariant: ['tabular-nums'] }, warm && { color: colors.inkMuted }]}>
             {set.type === 'normal' || set.type === 'warmup' ? number : `${number}${typeShort}`}
           </Txt>
         </View>
@@ -644,17 +862,17 @@ function SetLine({
       <Txt variant="caption" style={styles.colPrev} numberOfLines={1}>
         {prevText}
       </Txt>
-      <Txt variant="bodyStrong" style={[styles.colVal, ghost && { color: colors.inkMuted }]}>
+      <Txt variant="bodyStrong" style={[styles.colVal, (ghost || warm) && { color: colors.inkMuted }]}>
         {w == null ? (bodyweight ? 'PC' : '—') : formatNumber(fromKg(w, unit), 2)}
       </Txt>
-      <Txt variant="bodyStrong" style={[styles.colVal, ghost && { color: colors.inkMuted }]}>
+      <Txt variant="bodyStrong" style={[styles.colVal, (ghost || warm) && { color: colors.inkMuted }]}>
         {r ?? '—'}
       </Txt>
       <View style={styles.colCheck}>
         <View
           style={[
             styles.check,
-            set.done && { backgroundColor: isRecord ? colors.oro : colors.brasa, borderColor: isRecord ? colors.oro : colors.brasa },
+            set.done && (warm ? { backgroundColor: colors.inkMuted } : { backgroundColor: isRecord ? colors.oro : colors.brasa, borderColor: isRecord ? colors.oro : colors.brasa }),
           ]}>
           {set.done ? <Icon name={isRecord ? 'trophy' : 'check'} size={15} color={colors.onBrasa} /> : null}
         </View>
@@ -765,6 +983,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   menu: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[2], paddingVertical: spacing[1] },
+  warmHead: { flexDirection: 'row', alignItems: 'center', gap: spacing[2], minHeight: TOUCH, paddingHorizontal: spacing[1] },
   tableHead: { flexDirection: 'row', alignItems: 'center', paddingTop: spacing[2], paddingHorizontal: spacing[1] },
   colSet: { width: 52 },
   colPrev: { flex: 1.3 },

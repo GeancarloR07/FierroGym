@@ -15,7 +15,8 @@ export type SettingKey =
   | 'rest_vibrate'
   | 'reeval_weeks'
   | 'tips_seen'
-  | 'weekly_goal';
+  | 'weekly_goal'
+  | 'warmup_mode';
 
 type Ctx = {
   settings: Settings | null;
