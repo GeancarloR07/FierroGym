@@ -12,7 +12,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { migrate } from '@/db/schema';
 import { RestTimerProvider, setupNotifications } from '@/state/rest-timer';
 import { SettingsProvider, useSettings } from '@/state/settings';
-import { SyncProvider } from '@/sync/provider';
+import { SyncProvider, useSync } from '@/sync/provider';
 import { colors, fonts } from '@/theme';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { loadCatalog } from '@/gym/catalog';
@@ -38,12 +38,13 @@ const navTheme = {
   },
 };
 
-/** Quita la pantalla de carga cuando ya están la base de datos y los ajustes (sin parpadeo en negro). */
+/** Quita la pantalla de carga cuando ya están la base, los ajustes y la sesión (sin parpadeo). */
 function SplashGate() {
   const { settings } = useSettings();
+  const { ready } = useSync();
   useEffect(() => {
-    if (settings) SplashScreen.hideAsync();
-  }, [settings]);
+    if (settings && ready) SplashScreen.hideAsync();
+  }, [settings, ready]);
   return null;
 }
 
@@ -75,8 +76,8 @@ export default function RootLayout() {
       <ThemeProvider value={navTheme}>
         <SQLiteProvider databaseName="fierro.db" onInit={initDb}>
           <SettingsProvider>
-            <SplashGate />
             <SyncProvider>
+            <SplashGate />
             <RestTimerProvider>
               <StatusBar style="light" />
               <Stack
@@ -90,6 +91,8 @@ export default function RootLayout() {
                 }}>
                 <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
                 <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
+                <Stack.Screen name="bienvenida" options={{ headerShown: false, gestureEnabled: false, animation: 'fade' }} />
+                <Stack.Screen name="auth-callback" options={{ headerShown: false }} />
                 <Stack.Screen name="entreno" options={{ title: 'Entreno', gestureEnabled: false }} />
                 <Stack.Screen name="rutina/[id]" options={{ title: 'Rutina' }} />
                 <Stack.Screen name="ejercicios" options={{ title: 'Agregar ejercicios', presentation: 'modal' }} />

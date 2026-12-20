@@ -106,6 +106,23 @@ Si borras el `.env`, la app funciona como antes: todo queda en el celular, sin n
 
 Para probar sin internet hay un Supabase de prueba con la misma base de datos: `npm run supabase:prueba` (queda en http://127.0.0.1:54321).
 
+## Inicio de sesión (cuenta primero, con Google)
+
+Al abrir la app lo primero es entrar: **Continuar con Google**, crear cuenta con correo o entrar con correo. La sesión queda guardada (cifrada) y se renueva sola: no hay que volver a entrar cada vez. Después, la primera vez, tres pasos: nombre (con Google ya viene escrito), cómo vas a usar Fierro (entrenar, entrenador o dueño) y tu entreno.
+
+- **Dueño**: elige "Soy el dueño del gimnasio" y escribe el nombre del gimnasio. Ve los códigos en Equipo → Códigos.
+- **Entrenador**: "Soy entrenador" + el código de entrenadores que le da el dueño (o el dueño lo asciende desde su ficha).
+- **Miembro**: "Voy a entrenar" + el código de miembros (opcional; se puede poner después).
+
+**Para activar Google (una sola vez):**
+1. https://console.cloud.google.com → crea un proyecto "Fierro".
+2. "Google Auth Platform" / pantalla de consentimiento: tipo **Externo**, nombre Fierro, tu correo. Luego **Publicar la app** (con correo y perfil no pide revisión de Google).
+3. Clientes → Crear cliente OAuth → tipo **Aplicación web**. En "URI de redireccionamiento autorizados" pon:
+   `https://xsxvpexjsoqiutektant.supabase.co/auth/v1/callback`
+4. Copia el **ID de cliente** y el **secreto**. En Supabase → Authentication → Sign In / Providers → **Google**: actívalo y pégalos. (El secreto va solo ahí; no lo compartas.)
+5. Supabase → Authentication → URL Configuration → **Redirect URLs**, agrega:
+   `fierro://**`, `exp://**` y `http://localhost:8081/**`
+
 ## Generar el APK e instalarlo en celulares Android
 
 El APK se compila en los servidores de Expo (EAS Build). Una compilación = una versión: el APK que sale se puede instalar en todos los celulares que quieras (y mandarlo por WhatsApp como archivo). Ya están listos `eas.json` (perfil `preview` = APK), el paquete `co.fierro.app`, el ícono, la pantalla de carga, los permisos mínimos y la conexión a Supabase.

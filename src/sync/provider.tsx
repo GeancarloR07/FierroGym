@@ -2,7 +2,9 @@ import NetInfo from '@react-native-community/netinfo';
 import type { Session } from '@supabase/supabase-js';
 import { useSQLiteContext } from 'expo-sqlite';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AppState } from 'react-native';
+import * as Linking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
+import { AppState, Platform } from 'react-native';
 
 import { CLOUD_ENABLED } from './config';
 import { getLocal, pendingCount, setLocal, syncOnce, wipeLocal } from './engine';
@@ -41,6 +43,10 @@ type Ctx = {
   signUp: (name: string, email: string, password: string) => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
+  signInWithGoogle: () => Promise<void>;
+  saveName: (name: string) => Promise<void>;
+  /** Ya se sabe si hay sesión guardada (para no mostrar el login un instante). */
+  ready: boolean;
   resetDevice: () => Promise<void>;
   deleteAccount: () => Promise<void>;
   refreshMembership: () => Promise<void>;
@@ -61,6 +67,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const db = useSQLiteContext();
   const sb = supabase();
   const [session, setSession] = useState<Session | null>(null);
+  const [ready, setReady] = useState(!CLOUD_ENABLED);
   const [status, setStatus] = useState<Status>({ state: CLOUD_ENABLED ? 'signed-out' : 'off', lastSyncAt: null, pending: 0, error: null });
   const [membership, setMembership] = useState<Membership>(null);
   const [displayName, setDisplayName] = useState('');
@@ -154,7 +161,10 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   // Sesión
   useEffect(() => {
     if (!sb) return;
-    sb.auth.getSession().then(({ data }) => setSession(data.session));
+    sb.auth
+      .getSession()
+      .then(({ data }) => setSession(data.session))
+      .finally(() => setReady(true));
     const { data } = sb.auth.onAuthStateChange((_e, s) => setSession(s));
     return () => data.subscription.unsubscribe();
   }, [sb]);
@@ -201,13 +211,17 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const signUp = useCallback(
     async (name: string, email: string, password: string) => {
       if (!sb) throw new Error('La nube no está configurada');
-      const { data, error } = await sb.auth.signUp({ email: email.trim(), password, options: { data: { name: name.trim() } } });
+      const { data, error } = await sb.auth.signUp({
+        email: email.trim(),
+        password,
+        options: name.trim() ? { data: { name: name.trim() } } : undefined,
+      });
       if (error) throw new Error(friendlyError(error));
       if (!data.session) throw new Error('Te enviamos un correo para confirmar la cuenta. Confírmala y luego inicia sesión.');
       // La sesión queda lista ya mismo, para que la primera sincronización no espere a que se redibuje.
       sessionRef.current = data.session;
       setSession(data.session);
-      setDisplayName(name.trim());
+      if (name.trim()) setDisplayName(name.trim());
     },
     [sb],
   );
@@ -221,6 +235,39 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       setSession(data.session);
     },
     [sb],
+  );
+
+  /** Google: se abre el navegador seguro del sistema; al volver, se canjea el código por la sesión. */
+  const signInWithGoogle = useCallback(async () => {
+    if (!sb) throw new Error('La nube no está configurada');
+    const redirectTo = Platform.OS === 'web' ? `${window.location.origin}/` : Linking.createURL('auth-callback');
+    const { data, error } = await sb.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo, skipBrowserRedirect: Platform.OS !== 'web', queryParams: { prompt: 'select_account' } },
+    });
+    if (error) throw new Error(friendlyError(error));
+    if (Platform.OS === 'web') return; // la página se va a Google y vuelve sola
+    const res = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+    if (res.type !== 'success') throw new Error('cancelado');
+    const url = new URL(res.url);
+    const code = url.searchParams.get('code');
+    const fail = url.searchParams.get('error_description') ?? new URLSearchParams(url.hash.slice(1)).get('error_description');
+    if (!code) throw new Error(fail ?? 'Google no devolvió la sesión. Intenta otra vez.');
+    const { data: d, error: e2 } = await sb.auth.exchangeCodeForSession(code);
+    if (e2) throw new Error(friendlyError(e2));
+    sessionRef.current = d.session;
+    setSession(d.session);
+  }, [sb]);
+
+  /** El nombre con el que te ve tu entrenador. */
+  const saveName = useCallback(
+    async (name: string) => {
+      const clean = name.trim().slice(0, 60);
+      await cloud.rpc('set_display_name', { p_name: clean });
+      await setLocal(db, 'sync_display_name', clean);
+      setDisplayName(clean);
+    },
+    [db],
   );
 
   const signOut = useCallback(async () => {
@@ -283,7 +330,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
   return (
     <SyncContext.Provider
-      value={{ enabled: CLOUD_ENABLED, session, status, membership, displayName, isStaff, syncNow, signUp, signIn, signOut, resetDevice, deleteAccount, refreshMembership, setMembership }}>
+      value={{ enabled: CLOUD_ENABLED, session, status, membership, displayName, isStaff, syncNow, signUp, signIn, signOut, signInWithGoogle, saveName, ready, resetDevice, deleteAccount, refreshMembership, setMembership }}>
       {children}
     </SyncContext.Provider>
   );
