@@ -53,7 +53,7 @@ Reglas que aplican a todo: ver `CLAUDE.md` (seguridad, sincronización, UX, prue
 - Encima de las series de trabajo, una fila plegada y discreta: **"Aproximación · 2 · 50 → 75 kg"**. Al abrirla, las filas ya vienen llenas y se completan con un toque. Si la sugerencia es 0, no se muestra nada, salvo el botón `+ Aproximación` en ⋯.
 - Si el usuario cambia el peso de trabajo antes de empezar las aproximaciones, se recalculan (a menos que las haya editado a mano).
 - Botones: `+ Aproximación` (manual) y, en ⋯, `Quitar aproximaciones`.
-- Se distinguen con la letra **C** y un tono más apagado (ya existe `SET_TYPE_LABEL.warmup`).
+- Se distinguen con la letra **A** y un tono más apagado (ya existe `SET_TYPE_LABEL.warmup`).
 
 ### Datos
 - Ajuste sincronizado `warmup_mode`: `'auto' | 'manual' | 'off'` (agregarlo a `SYNC_SETTINGS` en el celular **y** a `clean_settings` en el servidor).

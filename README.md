@@ -27,7 +27,7 @@ Todo se guarda en el teléfono. Los GIF de los ejercicios se descargan la primer
   - Cada serie llega llena con lo de la vez pasada. Al completar una serie, las que siguen heredan su peso y reps, así que la siguiente es **un solo toque**.
   - Botones +/− grandes; si tocas el número, lo escribes directo. En ejercicios con barra, el primer "+" arranca en el peso de la barra.
   - Columna "Anterior" con lo que hiciste la vez pasada.
-  - Tipos de serie (tocas el número de la serie): normal, calentamiento (C), drop (D) y al fallo (F). El RIR es opcional y se activa en Ajustes.
+  - Tipos de serie (tocas el número de la serie): normal, drop (D), al fallo (F) y aproximación (A). El RIR es opcional y se activa en Ajustes.
   - Superseries: en el menú ⋯, la opción "Superserie con el siguiente". Dentro de la superserie no hay descanso hasta terminar la ronda.
   - Notas por ejercicio, como "asiento en la posición 4".
   - La pantalla no se apaga mientras entrenas.

@@ -5,7 +5,7 @@ export const SET_TYPES: SetType[] = ['normal', 'drop', 'failure', 'warmup'];
 
 export const SET_TYPE_LABEL: Record<SetType, { short: string; long: string }> = {
   normal: { short: '', long: 'Normal' },
-  warmup: { short: 'C', long: 'Aproximación' },
+  warmup: { short: 'A', long: 'Aproximación' },
   drop: { short: 'D', long: 'Drop set' },
   failure: { short: 'F', long: 'Al fallo' },
 };
