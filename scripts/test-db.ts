@@ -192,6 +192,7 @@ async function main() {
 
   await testWarmups(db, repo, progress);
   await testCardio(db as never, repo, progress);
+  await testMedia();
 
   const outbox = await (db as unknown as FakeDb).getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM outbox');
   assert.ok(outbox!.n > 20, 'cada cambio queda en la cola para sincronizar');
@@ -348,6 +349,55 @@ async function testCardio(db: never, repo: typeof import('../src/db/repo'), prog
 }
 
 /** Un celular con la versión 5 se actualiza sin perder nada. */
+async function testMedia() {
+  const { migrate } = require('../src/db/schema') as typeof import('../src/db/schema');
+  const repo = require('../src/db/repo') as typeof import('../src/db/repo');
+  const catalog = require('../src/gym/catalog') as typeof import('../src/gym/catalog');
+  const data = require('../src/data/exercises') as typeof import('../src/data/exercises');
+  const raw = new FakeDb();
+  const db = raw as never;
+  await migrate(db);
+  const see = (id: string) => data.mediaFor(id, 0);
+
+  // Ocultar un video no toca el descanso ni la nota que la persona ya tenía.
+  await repo.setRestPref(db, '0025', 90);
+  await catalog.hideMedia(db, '0025', true);
+  assert.deepEqual(await repo.getHiddenMedia(db), ['0025']);
+  assert.equal(see('0025').source, 'oculto');
+  assert.equal((await raw.getFirstAsync<{ s: number }>("SELECT rest_seconds AS s FROM exercise_prefs WHERE exercise_id = '0025'"))!.s, 90);
+  await catalog.hideMedia(db, '0025', false);
+  assert.deepEqual(await repo.getHiddenMedia(db), []);
+
+  // Catálogo base: baja solo lo nuevo, funciona sin señal y se puede devolver a como venía.
+  let asked = -1;
+  const base = (rev: number, rows: unknown[]) => async (since: number) => ((asked = since), { rev, rows }) as never;
+  assert.equal(await catalog.syncBase(db, base(4, [{ exercise_id: '0025', video_path: '0025/1-abc.mp4', poster_path: null, media_off: false }])), true);
+  assert.deepEqual([see('0025').source, see('0025').video?.path], ['base', 'catalogo/0025/1-abc.mp4']);
+  assert.equal(await catalog.syncBase(db, base(4, [])), false);
+  assert.equal(asked, 4);
+
+  // Gana lo del gimnasio, y por encima lo que el entrenador puso solo para esta persona.
+  const row = { exercise_id: '0025', video_path: 'g/0025/2-abc.mp4', poster_path: null, media_off: false, hidden: false, custom: false, video_version: 1 };
+  const gym = (mine: unknown[]) => async () => ({ gym_id: 'g', gym_name: 'Gym', rev: 1, demo_media: true, rows: [row], mine }) as never;
+  await catalog.syncCatalog(db, gym([]));
+  assert.equal(see('0025').source, 'gimnasio');
+  assert.equal(await catalog.syncCatalog(db, gym([{ exercise_id: '0025', video_path: 'g/0025/3-abc.mp4', poster_path: null, media_off: false }])), true);
+  assert.deepEqual([see('0025').source, see('0025').video?.path], ['persona', 'g/0025/3-abc.mp4']);
+  assert.equal(data.gymMediaFor('0025', 0).source, 'gimnasio', 'el equipo ve lo que ven todos');
+  catalog.clearCatalog();
+  await catalog.loadCatalog(db);
+  assert.equal(see('0025').source, 'persona', 'sigue ahí al abrir la app sin señal');
+  await catalog.syncCatalog(db, gym([{ exercise_id: '0025', video_path: null, poster_path: null, media_off: true }]));
+  assert.equal(see('0025').source, 'nada');
+
+  await catalog.syncCatalog(db, async () => null); // salió del gimnasio
+  assert.equal(see('0025').source, 'base');
+  await catalog.syncBase(db, base(5, [{ exercise_id: '0025', video_path: null, poster_path: null, media_off: false }]));
+  assert.equal(see('0025').source, 'gif');
+  catalog.clearCatalog();
+  console.log('✓ Videos: ocultar, catálogo base, gimnasio y solo para una persona, sin señal');
+}
+
 async function testMigrationV6() {
   const { migrate, SCHEMA_VERSION } = require('../src/db/schema') as typeof import('../src/db/schema');
   const repo = require('../src/db/repo') as typeof import('../src/db/repo');
@@ -355,6 +405,7 @@ async function testMigrationV6() {
   const db = raw as never;
   await migrate(db);
   // Vuelve a dejar la base como estaba en la versión 5, con datos.
+  await raw.execAsync('ALTER TABLE exercise_prefs DROP COLUMN hide_media; DROP TABLE base_media;');
   await raw.execAsync('ALTER TABLE sets DROP COLUMN duration_s; ALTER TABLE routine_exercises DROP COLUMN cardio_min; ALTER TABLE workout_exercises DROP COLUMN cardio_min;');
   await raw.execAsync('ALTER TABLE routine_exercises DROP COLUMN warmup; ALTER TABLE workout_exercises DROP COLUMN warmup; PRAGMA user_version = 5;');
   const t = new Date().toISOString();

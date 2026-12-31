@@ -3,14 +3,15 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 
-import { getExercise } from '@/data/exercises';
+import { mediaFor } from '@/data/exercises';
+import { BASE_PREFIX, bucketOf } from '@/lib/media';
 import { supabase } from '@/sync/supabase';
 
-// Videos y portadas de los ejercicios del gimnasio (bucket privado "gimnasio").
+// Videos y portadas de los ejercicios: los del gimnasio (bucket privado "gimnasio") y los del
+// catálogo base de Fierro (bucket público "catalogo", rutas con el prefijo de lib/media.ts).
 // Cada archivo se baja UNA vez y queda en el celular: la segunda vez abre al instante, sin señal.
 // Un video nuevo tiene otra ruta, así que el viejo nunca se muestra por error.
 
-const BUCKET = 'gimnasio';
 const DIR = 'gym-media';
 const isWeb = Platform.OS === 'web';
 
@@ -35,7 +36,9 @@ const webUrls = new Map<string, { url: string; until: number }>();
 async function signedUrl(path: string): Promise<string> {
   const sb = supabase();
   if (!sb) throw new Error('Sin nube');
-  const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(path, 3600);
+  const { bucket, key } = bucketOf(path);
+  if (bucket === 'catalogo') return sb.storage.from(bucket).getPublicUrl(key).data.publicUrl;
+  const { data, error } = await sb.storage.from(bucket).createSignedUrl(key, 3600);
   if (error || !data) throw error ?? new Error('Sin enlace');
   return data.signedUrl;
 }
@@ -107,7 +110,7 @@ export async function prefetchGymMedia(exerciseIds: string[], max = 40) {
   if (isWeb) return;
   let n = 0;
   for (const id of exerciseIds) {
-    const v = getExercise(id)?.video;
+    const v = mediaFor(id).video;
     if (!v) continue;
     for (const path of [v.poster, v.path]) {
       if (!path || cachedUri(path)) continue;
@@ -149,8 +152,12 @@ const CONTENT_TYPE: Record<string, string> = { mp4: 'video/mp4', mov: 'video/qui
 
 /** Ruta única dentro de la carpeta del gimnasio y del ejercicio (la misma forma que exige el servidor). */
 export function newMediaPath(gymId: string, exerciseId: string, ext: 'mp4' | 'mov' | 'jpg') {
+  return `${gymId}/${newName(exerciseId, ext)}`;
+}
+
+function newName(exerciseId: string, ext: string) {
   const rand = randomUUID().replace(/-/g, '').slice(0, 8);
-  return `${gymId}/${exerciseId}/${Date.now()}-${rand}.${ext}`;
+  return `${exerciseId}/${Date.now()}-${rand}.${ext}`;
 }
 
 export function videoExt(uri: string): 'mp4' | 'mov' {
@@ -163,13 +170,14 @@ async function bytesOf(uri: string): Promise<ArrayBuffer> {
 }
 
 /** Sube un archivo y lo deja también en el caché local (quien lo grabó lo ve al instante). */
-export async function uploadGymFile(path: string, localUri: string) {
+async function uploadFile(path: string, localUri: string) {
   const sb = supabase();
   if (!sb) throw new Error('Sin nube');
   const ext = path.split('.').pop()!;
   const bytes = await bytesOf(localUri);
   if (bytes.byteLength > VIDEO_LIMITS.maxBytes) throw new Error('El video pesa demasiado. Grábalo desde Fierro: queda liviano.');
-  const { error } = await sb.storage.from(BUCKET).upload(path, bytes, { contentType: CONTENT_TYPE[ext], upsert: false });
+  const { bucket, key } = bucketOf(path);
+  const { error } = await sb.storage.from(bucket).upload(key, bytes, { contentType: CONTENT_TYPE[ext], upsert: false });
   if (error) throw error;
   if (!isWeb) {
     try {
@@ -184,8 +192,66 @@ export async function uploadGymFile(path: string, localUri: string) {
 }
 
 /** Borra del Storage archivos reemplazados (si falla, quedan huérfanos pero no se muestran). */
-export async function removeGymFiles(paths: (string | null | undefined)[]) {
+export async function removeGymFiles(paths: (string | null | undefined)[], bucket: 'gimnasio' | 'catalogo' = 'gimnasio') {
   const list = paths.filter((p): p is string => !!p);
   if (!list.length) return;
-  await supabase()?.storage.from(BUCKET).remove(list).catch(() => {});
+  await supabase()?.storage.from(bucket).remove(list).catch(() => {});
+}
+
+/** Portada en el navegador: el cuadro del segundo 1, dibujado en un lienzo. */
+function webPoster(uri: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    const done = (r: string | null) => {
+      clearTimeout(timer);
+      video.src = '';
+      resolve(r);
+    };
+    const timer = setTimeout(() => done(null), 10000);
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.onerror = () => done(null);
+    video.onloadeddata = () => {
+      video.currentTime = Math.min(1, (Number.isFinite(video.duration) ? video.duration : 1) / 2);
+    };
+    video.onseeked = () => {
+      const scale = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight, 1));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+      canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((b) => done(b ? URL.createObjectURL(b) : null), 'image/jpeg', 0.7);
+    };
+    video.src = uri;
+  });
+}
+
+async function posterOf(uri: string): Promise<string | null> {
+  try {
+    if (isWeb) return await webPoster(uri);
+    const { getThumbnailAsync } = await import('expo-video-thumbnails');
+    return (await getThumbnailAsync(uri, { time: 1000, quality: 0.6 })).uri;
+  } catch {
+    return null; // sin portada el video se ve igual; solo falta en las listas
+  }
+}
+
+/**
+ * Sube el video de un ejercicio con su portada. `gymId` null = catálogo base de Fierro.
+ * Devuelve las rutas tal como las espera el servidor.
+ */
+export async function uploadExerciseVideo(gymId: string | null, exerciseId: string, uri: string): Promise<{ video_path: string; poster_path: string | null }> {
+  const path = (ext: 'mp4' | 'mov' | 'jpg') => (gymId ? newMediaPath(gymId, exerciseId, ext) : BASE_PREFIX + newName(exerciseId, ext));
+  const video = path(videoExt(uri));
+  await uploadFile(video, uri);
+  const posterUri = await posterOf(uri);
+  let poster: string | null = null;
+  if (posterUri) {
+    poster = path('jpg');
+    await uploadFile(poster, posterUri).catch(() => {
+      poster = null;
+    });
+  }
+  return { video_path: bucketOf(video).key, poster_path: poster ? bucketOf(poster).key : null };
 }

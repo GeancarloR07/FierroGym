@@ -96,6 +96,11 @@ const MIGRATIONS: string[] = [
   ALTER TABLE routine_exercises ADD COLUMN cardio_min INTEGER;
   ALTER TABLE workout_exercises ADD COLUMN cardio_min INTEGER;
   `,
+  // v8 — fase 5.3: videos que la persona ocultó y catálogo base de Fierro (copia de la nube, no va al respaldo).
+  `
+  ALTER TABLE exercise_prefs ADD COLUMN hide_media INTEGER;
+  CREATE TABLE IF NOT EXISTS base_media (exercise_id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL);
+  `,
 ];
 
 /** Tablas que entran en el respaldo (en orden de inserción, por las referencias). */
@@ -113,7 +118,7 @@ export const BACKUP_TABLES = [
   'achievements',
 ] as const;
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 export async function migrate(db: SQLiteDatabase): Promise<void> {
   await db.execAsync('PRAGMA foreign_keys = ON;');

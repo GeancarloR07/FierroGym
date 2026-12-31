@@ -88,3 +88,13 @@ En el computador, el menú va a la izquierda y el contenido no pasa de 680 px (`
 | **Tolerancia a errores (Postel)** | ¿Se te olvidó iniciarlo? Tocas el tiempo y pones los minutos. Si terminas el entreno sin tocar "Terminar", el tiempo cuenta igual. |
 | **Gradiente de meta** | "12:30 de 20:00" con barra. Al llegar avisa, pero el cronómetro sigue: parar lo decides tú. |
 | **Reconocer en vez de recordar** | "La vez pasada: 18 min". Si pasas a otro ejercicio, el tiempo sigue a la vista arriba. |
+
+## Fase 5.3: videos
+
+| Ley | Dónde |
+|---|---|
+| **Similitud** | Todos los videos, grabados o de prueba, se ven en el mismo cuadro 1:1, en bucle y sin sonido (`components/gym-video.tsx`). |
+| **Carga cognitiva** | La persona nunca escoge entre videos: la app muestra el que le toca (`lib/media.ts`). |
+| **Divulgación progresiva** | Ocultar un video vive en ⋯. Al grabar, "¿Para quién?" solo pregunta algo más si dices "Solo algunos miembros". |
+| **Control y deshacer** | Ocultar se deshace desde el mismo sitio o desde "Videos ocultos". El video de una persona vuelve al del gimnasio con un toque. |
+| **Prevención de errores** | Vista previa "Así lo verán tus miembros" antes de subir, y guía cuadrada con cuenta regresiva de 3 s al grabar. |

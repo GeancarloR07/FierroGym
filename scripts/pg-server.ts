@@ -40,6 +40,8 @@ export class TestServer {
       await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [uid ?? '']);
       const res = await tx.query<{ r: T }>(sql, names.map((n) => {
         const v = args[n];
+        // Lista de ids → arreglo de Postgres, como hace la API de Supabase.
+        if (Array.isArray(v) && v.every((x) => typeof x === 'string')) return `{${v.join(',')}}`;
         return v !== null && typeof v === 'object' ? JSON.stringify(v) : v;
       }));
       return res.rows[0]?.r as T;

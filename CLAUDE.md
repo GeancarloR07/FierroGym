@@ -34,6 +34,7 @@ CI=1 npx expo start       # unos segundos, para regenerar las rutas tipadas tras
 | `src/sync/provider.tsx` | Sesión, sincronización, Google, salir, borrar cuenta. |
 | `src/data/exercises.ts` | Catálogo base + lo del gimnasio encima (`setGymCatalog`). |
 | `src/gym/` | Biblioteca del gimnasio: catálogo, videos en caché, subida. |
+| `src/lib/media.ts` | Qué video ve cada quien: oculto > puesto para la persona > gimnasio > catálogo base > GIF de prueba. En pantalla usa `ExerciseMedia` (`components/exercise-media.tsx`), nunca `ex.video` directo. El catálogo base solo lo cambian las cuentas de `platform_admins` (se llena a mano por SQL). |
 | `src/lib/` | Lógica pura con pruebas: progresión, descanso, discos (`plates.ts`), unidades, prellenado. |
 | `src/components/ui.tsx` | `Tap` (respuesta al tocar), `Card`, `LinkRow`, `SwitchRow`, íconos, `ExerciseThumb`. `sheet.tsx`: hoja de opciones desde abajo; para abrir otra cosa desde ella usa `afterClose`. Úsalos, no crees otros parecidos. |
 | `src/theme/` | Colores y tipografía (paleta Noche, Big Shoulders Display + Barlow). Nada de colores sueltos en las pantallas. |

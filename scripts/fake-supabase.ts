@@ -153,11 +153,15 @@ async function main() {
         const [bucket, folder] = key.split('/');
         if (!uid) return false;
         if (bucket === 'fotos') return folder === uid;
+        if (bucket === 'catalogo') return !!(await pg.rpc(uid, 'is_platform_admin')) && /^[A-Za-z0-9_-]{1,80}\/[0-9]{10,16}-[a-z0-9]{6,12}\.(mp4|mov|jpg)$/.test(key.slice(9));
         const name = key.slice(bucket.length + 1);
         return !!(await pg.rpc(uid, 'storage_gym_staff', { p_gym: folder })) && /^[0-9a-f-]{36}\/[A-Za-z0-9_-]{1,80}\/[0-9]{10,16}-[a-z0-9]{6,12}\.(mp4|mov|jpg)$/.test(name);
       };
       const TYPES: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', mp4: 'video/mp4', mov: 'video/quicktime' };
-      const obj = path.match(/^\/storage\/v1\/object\/((?:fotos|gimnasio)\/.+)$/);
+      // "catalogo" es de lectura pública (0008).
+      const pub = path.match(/^\/storage\/v1\/object\/public\/(catalogo\/.+)$/);
+      if (pub && req.method === 'GET') return files.has(pub[1]) ? send(200, files.get(pub[1]), TYPES[pub[1].split('.').pop()!]) : send(404, { message: 'not found' });
+      const obj = path.match(/^\/storage\/v1\/object\/((?:fotos|gimnasio|catalogo)\/.+)$/);
       if (obj && (req.method === 'POST' || req.method === 'PUT')) {
         if (!(await canWrite(obj[1]))) return send(403, { statusCode: '403', error: 'Unauthorized', message: 'new row violates row-level security policy' });
         files.set(obj[1], raw);
@@ -174,7 +178,7 @@ async function main() {
         const f = tokens.get(`f:${url.searchParams.get('token')}`);
         return f && files.has(f) ? send(200, files.get(f), TYPES[f.split('.').pop()!] ?? 'application/octet-stream') : send(404, { message: 'not found' });
       }
-      const del = path.match(/^\/storage\/v1\/object\/(fotos|gimnasio)$/);
+      const del = path.match(/^\/storage\/v1\/object\/(fotos|gimnasio|catalogo)$/);
       if (del && req.method === 'DELETE') {
         for (const p of json().prefixes ?? []) if (await canWrite(`${del[1]}/${p}`)) files.delete(`${del[1]}/${p}`);
         return send(200, []);

@@ -4,17 +4,18 @@ import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Sparkline } from '@/components/line-chart';
-import { Badge, Button, Card, Divider, ExerciseThumb, Icon, Row, SectionLabel, Txt } from '@/components/ui';
+import { Badge, Button, Card, Divider, ExerciseThumb, Icon, LinkRow, Row, SectionLabel, Txt } from '@/components/ui';
 import { WeekBars } from '@/components/week-bars';
 import { getExercise } from '@/data/exercises';
 import { MEASURES } from '@/db/progress';
 import { sessionLine } from '@/lib/cardio';
 import { formatNumber, formatWeight } from '@/lib/units';
 import { cachedMember, rememberMember, type MemberDetail } from '@/state/member-cache';
+import { takePicked } from '@/state/pick-store';
 import { ask, notify } from '@/lib/ask';
 import { useSync } from '@/sync/provider';
 import { cloud, friendlyError } from '@/sync/supabase';
-import { colors, spacing } from '@/theme';
+import { colors, radius, spacing } from '@/theme';
 
 const DAY = 86400000;
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('es-CO', { weekday: 'short', day: 'numeric', month: 'short' });
@@ -62,7 +63,10 @@ export default function Miembro() {
   useFocusEffect(
     useCallback(() => {
       load();
-    }, [load]),
+      // Vuelve de escoger el ejercicio al que se le pone un video propio.
+      const picked = takePicked();
+      if (picked?.length) router.push({ pathname: '/miembro/video', params: { member: id, exercise: picked[0] } });
+    }, [load, id]),
   );
 
   const who = d?.profile?.name || name || 'Miembro';
@@ -224,6 +228,26 @@ export default function Miembro() {
       ))}
       {d.workouts.length > 5 ? (
         <Button title={allW ? 'Ver menos' : `Ver los ${d.workouts.length}`} variant="ghost" onPress={() => setAllW(!allW)} style={{ alignSelf: 'flex-start', marginLeft: spacing[2] }} />
+      ) : null}
+
+      {d.media ? (
+        <>
+          <SectionLabel>Videos solo para {first}</SectionLabel>
+          <View style={{ marginHorizontal: spacing[4], backgroundColor: colors.yunque, borderRadius: radius.lg, overflow: 'hidden' }}>
+            {d.media.map((m) => (
+              <View key={m.exercise_id}>
+                <LinkRow
+                  icon={m.media_off ? 'hidden' : 'video'}
+                  title={getExercise(m.exercise_id)?.name ?? 'Ejercicio'}
+                  detail={m.media_off ? 'Sin video' : 'Con su propio video'}
+                  onPress={() => router.push({ pathname: '/miembro/video', params: { member: id, exercise: m.exercise_id } })}
+                />
+                <Divider />
+              </View>
+            ))}
+            <LinkRow icon="plus" title="Cambiarle el video a un ejercicio" onPress={() => router.push({ pathname: '/ejercicios', params: { pick: '1', one: '1' } })} />
+          </View>
+        </>
       ) : null}
 
       <SectionLabel>Medidas</SectionLabel>

@@ -191,6 +191,14 @@ export default function RutinaMiembro() {
             open={open === it.key}
             onToggle={() => setOpen(open === it.key ? null : it.key)}
             showWarmup
+            extra={
+              <Button
+                title={`Video para ${first}`}
+                icon="video"
+                style={{ backgroundColor: colors.acero }}
+                onPress={() => router.push({ pathname: '/miembro/video', params: { member, exercise: it.exerciseId } })}
+              />
+            }
             onChange={(p) => change(i, p)}
             onMove={(dir) => move(i, dir)}
             onRemove={() => setItems((l) => l.filter((_, j) => j !== i))}

@@ -88,6 +88,15 @@ export default function Perfil() {
         <LinkRow icon="shield" title="Mis datos" detail={sync.session ? 'Nube, copia en archivo y borrar mi cuenta' : 'Copia en archivo y empezar de cero'} onPress={() => router.push('/ajustes/datos')} />
       </View>
 
+      {sync.isAdmin ? (
+        <>
+          <SectionLabel>Administrador de Fierro</SectionLabel>
+          <View style={{ marginHorizontal: spacing[4], backgroundColor: colors.yunque, borderRadius: radius.lg, overflow: 'hidden' }}>
+            <LinkRow icon="video" title="Catálogo base" detail="Los videos que ven todos los gimnasios" onPress={() => router.push({ pathname: '/biblioteca', params: { base: '1' } })} />
+          </View>
+        </>
+      ) : null}
+
       {sync.session ? (
         <View style={{ padding: spacing[4] }}>
           <Button

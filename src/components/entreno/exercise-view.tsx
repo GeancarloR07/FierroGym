@@ -7,6 +7,7 @@ import { BigStepper } from '@/components/big-stepper';
 import { MiniStepper } from '@/components/mini-stepper';
 import { RestBar } from '@/components/rest-bar';
 import { afterClose, Sheet } from '@/components/sheet';
+import { HideVideoRow } from '@/components/exercise-media';
 import { Tip } from '@/components/tip';
 import { Button, Card, Chip, Divider, ExerciseThumb, Icon, LinkRow, Tap, Txt } from '@/components/ui';
 import type { Exercise } from '@/data/exercises';
@@ -312,6 +313,7 @@ export function ExerciseView(props: {
         </View>
         <Divider />
         <LinkRow icon="play" title="Ver cómo se hace" onPress={() => leave(() => router.push({ pathname: '/ejercicio/[id]', params: { id: ex.id } }))} />
+        <HideVideoRow id={ex.id} onDone={props.onCloseMenu} />
         {ex.barbell ? (
           <LinkRow icon="disc" title="Qué discos poner" onPress={() => leave(() => router.push({ pathname: '/discos', params: { kg: String(weightKg ?? workKg ?? 0) } }))} />
         ) : null}

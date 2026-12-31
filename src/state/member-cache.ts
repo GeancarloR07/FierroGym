@@ -1,3 +1,5 @@
+import type { MediaRow } from '@/data/exercises';
+
 // Lo último que el entrenador vio de un miembro (para abrir el editor de rutinas sin volver a pedirlo).
 export type CloudRoutineExercise = {
   id: string;
@@ -34,6 +36,8 @@ export type MemberDetail = {
   measurements: ({ id: string; measured_at: string; weight_kg: number | null } & Record<string, number | string | null>)[];
   routines: CloudRoutine[];
   role?: 'member' | 'trainer' | 'owner';
+  /** Videos puestos solo para esta persona. Falta si el servidor todavía no tiene la migración 0007. */
+  media?: MediaRow[];
 };
 
 const cache = new Map<string, MemberDetail>();

@@ -1,22 +1,27 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { setGymCatalog, type GymExerciseRow } from '@/data/exercises';
+import { setBaseMedia, setGymCatalog, setHiddenMedia, type GymExerciseRow, type MediaRow } from '@/data/exercises';
+import { getHiddenMedia, setHideMedia } from '@/db/repo';
 import { getLocal, setLocal } from '@/sync/engine';
+import { notifyRemoteChange } from '@/sync/events';
 
 // Biblioteca del gimnasio: se baja de la nube y se guarda en el celular, así funciona sin señal.
 
-type Meta = { gymId: string; gymName: string; demoMedia: boolean; rev: number };
-type Remote = { gym_id: string; gym_name: string; rev: number; demo_media: boolean; rows: GymExerciseRow[] | null } | null;
+type Meta = { gymId: string; gymName: string; demoMedia: boolean; rev: number; mine?: MediaRow[] };
+type Remote = { gym_id: string; gym_name: string; rev: number; demo_media: boolean; rows: GymExerciseRow[] | null; mine?: MediaRow[] } | null;
 
 /** Al abrir la app: aplica lo que ya está guardado en el celular. */
 export async function loadCatalog(db: SQLiteDatabase) {
+  setHiddenMedia(await getHiddenMedia(db));
+  const base = await db.getAllAsync<{ data: string }>('SELECT data FROM base_media');
+  setBaseMedia(base.map((r) => JSON.parse(r.data)));
   const meta = await readMeta(db);
   if (!meta) {
     setGymCatalog(null);
     return;
   }
   const rows = await db.getAllAsync<{ data: string }>('SELECT data FROM gym_catalog');
-  setGymCatalog({ gymId: meta.gymId, gymName: meta.gymName, demoMedia: meta.demoMedia, rows: rows.map((r) => JSON.parse(r.data)) });
+  setGymCatalog({ gymId: meta.gymId, gymName: meta.gymName, demoMedia: meta.demoMedia, rows: rows.map((r) => JSON.parse(r.data)), mine: meta.mine });
 }
 
 async function readMeta(db: SQLiteDatabase): Promise<Meta | null> {
@@ -41,8 +46,8 @@ export async function syncCatalog(db: SQLiteDatabase, fetch: (since: number) => 
   }
   // Cambió de gimnasio: se baja la lista completa del nuevo.
   if (meta && res.gym_id !== meta.gymId && res.rows === null) res = (await fetch(0))!;
-  const next: Meta = { gymId: res.gym_id, gymName: res.gym_name, demoMedia: res.demo_media, rev: res.rev };
-  const same = meta && meta.gymId === next.gymId && meta.gymName === next.gymName && meta.demoMedia === next.demoMedia && meta.rev === next.rev;
+  const next: Meta = { gymId: res.gym_id, gymName: res.gym_name, demoMedia: res.demo_media, rev: res.rev, mine: res.mine ?? [] };
+  const same = meta && JSON.stringify(meta) === JSON.stringify(next);
   if (res.rows) {
     const rows = res.rows;
     await db.withTransactionAsync(async () => {
@@ -54,4 +59,35 @@ export async function syncCatalog(db: SQLiteDatabase, fetch: (since: number) => 
   if (same && !res.rows) return false;
   await loadCatalog(db);
   return true;
+}
+
+/** Catálogo base de Fierro: baja solo lo nuevo. Devuelve true si algo cambió. */
+export async function syncBase(db: SQLiteDatabase, fetch: (since: number) => Promise<{ rev: number; rows: MediaRow[] }>): Promise<boolean> {
+  const since = Number((await getLocal(db, 'sync_base_rev')) ?? 0);
+  const res = await fetch(since);
+  if (!res.rows.length) return false;
+  await db.withTransactionAsync(async () => {
+    for (const r of res.rows) {
+      if (r.video_path || r.media_off) {
+        await db.runAsync('INSERT INTO base_media (exercise_id, data) VALUES (?, ?) ON CONFLICT(exercise_id) DO UPDATE SET data = excluded.data', r.exercise_id, JSON.stringify(r));
+      } else await db.runAsync('DELETE FROM base_media WHERE exercise_id = ?', r.exercise_id); // volvió a como venía
+    }
+    await setLocal(db, 'sync_base_rev', String(res.rev));
+  });
+  await loadCatalog(db);
+  return true;
+}
+
+/** La persona oculta (o vuelve a mostrar) el video de un ejercicio, solo para ella. */
+export async function hideMedia(db: SQLiteDatabase, exerciseId: string, hide: boolean) {
+  await setHideMedia(db, exerciseId, hide);
+  setHiddenMedia(await getHiddenMedia(db));
+  notifyRemoteChange(); // las pantallas abiertas se repintan
+}
+
+/** Al cerrar sesión o borrar todo. */
+export function clearCatalog() {
+  setGymCatalog(null);
+  setBaseMedia([]);
+  setHiddenMedia([]);
 }

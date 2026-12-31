@@ -3,6 +3,7 @@ import { Image } from 'expo-image';
 import { CARDIO_EXTRA, CARDIO_NAMES } from './cardio';
 import raw from './exercises.json';
 import { THUMBS } from './thumbs';
+import { BASE_PREFIX, resolveMedia, type ResolvedMedia } from '@/lib/media';
 import type { ExerciseKind } from '@/lib/rest';
 
 export type Exercise = {
@@ -21,6 +22,7 @@ export type Exercise = {
   custom?: boolean;
   hidden?: boolean;
   gymNotes?: string | null;
+  /** El video propio del gimnasio. Lo que se MUESTRA lo decide `mediaFor`. */
   video?: GymVideo | null;
 };
 
@@ -40,8 +42,13 @@ export type GymExerciseRow = {
   video_path: string | null;
   poster_path: string | null;
   video_version: number;
+  /** Sin video para todo el gimnasio. Falta si el servidor todavía no tiene la migración 0007. */
+  media_off?: boolean;
   updated_at: string;
 };
+
+/** Un video (o "sin video") puesto en un ejercicio: para una persona o en el catálogo base. */
+export type MediaRow = { exercise_id: string; video_path: string | null; poster_path: string | null; media_off: boolean };
 
 export const EXERCISES: Exercise[] = [...(raw as Exercise[]).map((e) => (CARDIO_NAMES[e.id] ? { ...e, name: CARDIO_NAMES[e.id] } : e)), ...CARDIO_EXTRA];
 
@@ -54,13 +61,50 @@ let OVERLAY = new Map<string, GymExerciseRow>();
 const MERGED = new Map<string, Exercise>();
 let DEMO_MEDIA = true;
 let GYM: { id: string; name: string } | null = null;
+/** Lo que el entrenador puso solo para esta persona. */
+let MINE = new Map<string, MediaRow>();
+/** Catálogo base de Fierro (lo cambia el administrador, para todos los gimnasios). */
+let BASE = new Map<string, MediaRow>();
+/** Ejercicios cuyo video ocultó esta persona. */
+let HIDDEN = new Set<string>();
 
-export function setGymCatalog(c: { gymId: string; gymName: string; demoMedia: boolean; rows: GymExerciseRow[] } | null) {
+export function setGymCatalog(c: { gymId: string; gymName: string; demoMedia: boolean; rows: GymExerciseRow[]; mine?: MediaRow[] } | null) {
+  MINE = new Map((c?.mine ?? []).map((r) => [r.exercise_id, r]));
   OVERLAY = new Map((c?.rows ?? []).map((r) => [r.exercise_id, r]));
   DEMO_MEDIA = c ? c.demoMedia : true;
   GYM = c ? { id: c.gymId, name: c.gymName } : null;
   MERGED.clear();
   INDEX = null;
+}
+
+export function setBaseMedia(rows: MediaRow[]) {
+  const at = (p: string | null) => (p ? BASE_PREFIX + p : null);
+  BASE = new Map(rows.map((r) => [r.exercise_id, { ...r, video_path: at(r.video_path), poster_path: at(r.poster_path) }]));
+}
+
+export function baseMedia(id: string, _v?: number): MediaRow | undefined {
+  return BASE.get(id);
+}
+
+export function setHiddenMedia(ids: string[]) {
+  HIDDEN = new Set(ids);
+}
+
+/** Qué se muestra en este ejercicio y de dónde sale (`lib/media.ts` tiene la regla). */
+export function mediaFor(id: string, _v?: number): ResolvedMedia {
+  return resolveMedia({ hidden: HIDDEN.has(id), mine: MINE.get(id), gym: OVERLAY.get(id), base: BASE.get(id), gif: DEMO_MEDIA && !!BY_ID.get(id)?.media });
+}
+
+/** Lo que ven los demás del gimnasio (sin lo que esta persona ocultó ni lo puesto solo para ella). */
+export function gymMediaFor(id: string, _v?: number): ResolvedMedia {
+  return resolveMedia({ hidden: false, mine: null, gym: OVERLAY.get(id), base: BASE.get(id), gif: DEMO_MEDIA && !!BY_ID.get(id)?.media });
+}
+
+/** Todos los archivos que todavía se usan (lo demás se borra del celular). */
+export function mediaPaths(): Set<string> {
+  const keep = new Set<string>();
+  for (const layer of [OVERLAY, MINE, BASE]) for (const r of layer.values()) [r.video_path, r.poster_path].forEach((p) => p && keep.add(p));
+  return keep;
 }
 
 export function currentGym() {
@@ -117,7 +161,9 @@ export function allExercises(_v?: number): Exercise[] {
 }
 
 export function thumbFor(id: string, _v?: number): number | undefined {
-  return DEMO_MEDIA ? THUMBS[id] : undefined;
+  // Sin imagen si la ocultó, o si a este ejercicio le quitaron el video.
+  const { source } = mediaFor(id);
+  return DEMO_MEDIA && source !== 'oculto' && source !== 'nada' ? THUMBS[id] : undefined;
 }
 
 // Fuente de los GIF de prueba: hasaneyldrm/exercises-dataset, fijado a un commit.
@@ -172,8 +218,9 @@ export function searchExercises(query: string, bodyPart: string | null, _v?: num
 export function prefetchGifs(ids: string[]) {
   if (!DEMO_MEDIA) return;
   const urls = ids
+    .filter((id) => mediaFor(id).source === 'gif')
     .map((id) => getExercise(id))
-    .filter((e): e is Exercise => !!e && !e.video && !!e.media)
+    .filter((e): e is Exercise => !!e?.media)
     .map(gifUrl);
   if (urls.length) Image.prefetch(urls, 'disk').catch(() => {});
 }

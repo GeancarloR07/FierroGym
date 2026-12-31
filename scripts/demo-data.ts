@@ -10,6 +10,8 @@ export const DEMO_USERS = {
   entrenador: { email: 'entrenador@prueba.co', name: 'Tomás Coach' },
   miembro: { email: 'miembro@prueba.co', name: 'Leo Miembro' },
   nuevo: { email: 'nuevo@prueba.co', name: 'Sara Nueva' },
+  /** Administrador de Fierro (no es de ningún gimnasio): cambia el catálogo base. */
+  admin: { email: 'admin@prueba.co', name: 'Geo Fierro' },
 } as const;
 
 const DAY = 86400000;
@@ -24,7 +26,8 @@ export async function seedDemo(pg: TestServer, ids: Record<keyof typeof DEMO_USE
   await pg.rpc(ids.entrenador, 'join_gym', { p_code: gym.trainer_code });
   await pg.rpc(ids.miembro, 'join_gym', { p_code: gym.member_code });
   await pg.rpc(ids.nuevo, 'join_gym', { p_code: gym.member_code });
-  for (const id of [ids.dueno, ids.entrenador, ids.nuevo]) await ready(id);
+  await pg.db.query('insert into public.platform_admins (user_id) values ($1)', [ids.admin]);
+  for (const id of [ids.dueno, ids.entrenador, ids.nuevo, ids.admin]) await ready(id);
 
   // Leo: 6 semanas entrenando tres veces por semana, con cardio al final y una medida por semana.
   const t: Record<string, Record<string, unknown>[]> = { workouts: [], workout_exercises: [], sets: [], body_measurements: [] };

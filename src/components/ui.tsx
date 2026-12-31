@@ -17,7 +17,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 
-import { getExercise, thumbFor } from '@/data/exercises';
+import { mediaFor, thumbFor } from '@/data/exercises';
 import { useMediaUri } from '@/gym/media';
 import { useCatalogVersion } from '@/gym/version';
 import { colors, radius, spacing, TOUCH, type, type TypeVariant } from '@/theme';
@@ -115,6 +115,7 @@ const ICONS = {
   pause: { ios: 'pause.fill', android: 'pause', web: 'pause' },
   left: { ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' },
   list: { ios: 'list.bullet', android: 'format_list_bulleted', web: 'format_list_bulleted' },
+  expand: { ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full', web: 'open_in_full' },
   undo: { ios: 'arrow.uturn.backward', android: 'undo', web: 'undo' },
 } as const satisfies Record<string, Extract<SymbolViewProps['name'], object>>;
 
@@ -316,9 +317,9 @@ export function SwitchRow({ title, detail, value, onChange }: { title: string; d
 }
 
 export function ExerciseThumb({ id, size = 48 }: { id: string; size?: number }) {
-  // Portada del video del gimnasio si existe; si no, la miniatura de prueba (si el gimnasio la deja).
+  // Portada del video que le toca a la persona; si no hay, la miniatura de prueba (si el gimnasio la deja).
   const v = useCatalogVersion();
-  const poster = useMediaUri(getExercise(id, v)?.video?.poster ?? null).uri;
+  const poster = useMediaUri(mediaFor(id, v).video?.poster ?? null).uri;
   const src = poster ? { uri: poster } : thumbFor(id, v);
   return (
     <View

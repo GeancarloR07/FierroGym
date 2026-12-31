@@ -1,12 +1,12 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Badge, Button, Chip, Divider, ExerciseThumb, Icon, Row, Txt } from '@/components/ui';
-import { allExercises, currentGym, demoMediaOn, type Exercise } from '@/data/exercises';
-import { syncCatalog } from '@/gym/catalog';
+import { Badge, Button, Chip, Divider, ExerciseThumb, Icon, Row, SwitchRow, Txt } from '@/components/ui';
+import { allExercises, baseMedia, currentGym, demoMediaOn, EXERCISES, type Exercise } from '@/data/exercises';
+import { syncBase, syncCatalog } from '@/gym/catalog';
 import { notify } from '@/lib/ask';
 import { useCatalogVersion } from '@/gym/version';
 import { notifyRemoteChange } from '@/sync/events';
@@ -33,6 +33,10 @@ export default function Biblioteca() {
   const db = useSQLiteContext();
   const insets = useSafeAreaInsets();
   const sync = useSync();
+  const { base: startBase } = useLocalSearchParams<{ base?: string }>();
+  // El administrador de Fierro puede cambiar el catálogo base, para todos los gimnasios.
+  const [base, setBase] = useState(startBase === '1');
+  const onBase = sync.isAdmin && (base || !sync.isStaff);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('todos');
   const [version, setVersion] = useState(0);
@@ -40,7 +44,9 @@ export default function Biblioteca() {
 
   const refresh = useCallback(async () => {
     try {
-      if (await syncCatalog(db, (since) => cloud.rpc('gym_catalog', { p_since: since }))) notifyRemoteChange();
+      const gym = await syncCatalog(db, (since) => cloud.rpc('gym_catalog', { p_since: since }));
+      const own = await syncBase(db, (since) => cloud.rpc('base_catalog', { p_since: since }));
+      if (gym || own) notifyRemoteChange();
     } catch {
       // sin señal: se muestra lo guardado
     }
@@ -63,26 +69,30 @@ export default function Biblioteca() {
   // Primero lo que el gimnasio ya tocó, luego los ejercicios en español, luego el resto (A-Z).
   const all = useMemo(() => {
     const rank = (e: Exercise) => (e.custom || e.video || e.gymNotes || e.hidden ? 0 : !e.nameEn || e.name.toLowerCase() !== e.nameEn.toLowerCase() ? 1 : 2);
-    return allExercises(version)
+    return (onBase ? EXERCISES : allExercises(version))
       .map((e) => ({ e, k: `${rank(e)}${norm(e.name)}` }))
       .sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0))
       .map((x) => x.e);
-  }, [version]);
+  }, [version, onBase]);
   const counts = useMemo(
     () => ({ video: all.filter((e) => e.video).length, propios: all.filter((e) => e.custom).length, ocultos: all.filter((e) => e.hidden).length }),
     [all],
   );
   const list = useMemo(() => {
     const words = norm(query).split(/\s+/).filter(Boolean);
-    return all.filter((e) => {
-      if (filter === 'video' && !e.video) return false;
-      if (filter === 'propios' && !e.custom) return false;
-      if (filter === 'ocultos' && !e.hidden) return false;
+    const matches = (e: Exercise) => {
       if (!words.length) return true;
       const text = norm(`${e.name} ${e.nameEn} ${e.bodyPart} ${e.equipment} ${e.target}`);
       return words.every((w) => text.includes(w));
+    };
+    return all.filter((e) => {
+      if (onBase) return matches(e);
+      if (filter === 'video' && !e.video) return false;
+      if (filter === 'propios' && !e.custom) return false;
+      if (filter === 'ocultos' && !e.hidden) return false;
+      return matches(e);
     });
-  }, [all, filter, query]);
+  }, [all, filter, query, onBase]);
 
   async function toggleDemo(on: boolean) {
     setDemo(on);
@@ -95,12 +105,42 @@ export default function Biblioteca() {
     }
   }
 
-  if (!sync.isStaff) {
+  if (!sync.isStaff && !sync.isAdmin) {
     return <Txt style={{ padding: spacing[6], color: colors.inkMuted }}>Solo para entrenadores y el dueño del gimnasio.</Txt>;
   }
 
-  const header = (
+  const searchBox = (
+    <View style={styles.search}>
+      <Icon name="search" color={colors.inkMuted} />
+      <TextInput
+        value={query}
+        onChangeText={setQuery}
+        placeholder="Buscar: prensa, polea, pecho…"
+        placeholderTextColor={colors.inkMuted}
+        style={styles.searchInput}
+        autoCorrect={false}
+        accessibilityLabel="Buscar en la biblioteca"
+      />
+    </View>
+  );
+  const adminSwitch =
+    sync.isAdmin && sync.isStaff ? (
+      <SwitchRow title="Catálogo base (todos los gimnasios)" detail="Solo tú lo ves: eres administrador de Fierro" value={onBase} onChange={setBase} />
+    ) : null;
+
+  const header = onBase ? (
     <View style={{ gap: spacing[3], paddingBottom: spacing[2] }}>
+      {adminSwitch}
+      <View style={{ paddingHorizontal: spacing[4], gap: spacing[2] }}>
+        <Txt style={{ color: colors.inkMuted }}>
+          Lo que cambies aquí se ve en TODOS los gimnasios que no hayan grabado el suyo. {EXERCISES.filter((e) => baseMedia(e.id, version)?.video_path).length} de {EXERCISES.length.toLocaleString('es-CO')} ya tienen video de Fierro.
+        </Txt>
+        {searchBox}
+      </View>
+    </View>
+  ) : (
+    <View style={{ gap: spacing[3], paddingBottom: spacing[2] }}>
+      {adminSwitch}
       <View style={{ paddingHorizontal: spacing[4], gap: spacing[1] }}>
         <Txt style={{ color: colors.inkMuted }}>
           Lo que cambies aquí lo ven los miembros de {currentGym()?.name ?? 'tu gimnasio'}. Graba solo los ejercicios de tus máquinas: el resto queda como viene.
@@ -123,18 +163,7 @@ export default function Biblioteca() {
       </View>
 
       <View style={{ paddingHorizontal: spacing[4], gap: spacing[2] }}>
-        <View style={styles.search}>
-          <Icon name="search" color={colors.inkMuted} />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Buscar: prensa, polea, pecho…"
-            placeholderTextColor={colors.inkMuted}
-            style={styles.searchInput}
-            autoCorrect={false}
-            accessibilityLabel="Buscar en la biblioteca"
-          />
-        </View>
+        {searchBox}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing[2] }}>
           {FILTERS.map((f) => (
             <Chip key={f.key} label={f.label} selected={filter === f.key} onPress={() => setFilter(f.key)} />
@@ -145,6 +174,8 @@ export default function Biblioteca() {
   );
 
   return (
+    <>
+    <Stack.Screen options={{ title: onBase ? 'Catálogo base de Fierro' : 'Ejercicios del gimnasio' }} />
     <FlatList
       data={list}
       keyExtractor={(e) => e.id}
@@ -155,8 +186,24 @@ export default function Biblioteca() {
       initialNumToRender={14}
       windowSize={7}
       ListEmptyComponent={<Txt style={{ padding: spacing[6], color: colors.inkMuted }}>No hay ejercicios con ese filtro.</Txt>}
-      renderItem={({ item }) => <Item e={item} />}
+      renderItem={({ item }) => (onBase ? <BaseItem e={item} version={version} /> : <Item e={item} />)}
     />
+    </>
+  );
+}
+
+function BaseItem({ e, version }: { e: Exercise; version: number }) {
+  const m = baseMedia(e.id, version);
+  return (
+    <Row onPress={() => router.push({ pathname: '/biblioteca/base', params: { id: e.id } })} accessibilityLabel={e.name}>
+      <ExerciseThumb id={e.id} size={44} />
+      <View style={{ flex: 1, gap: 4 }}>
+        <Txt variant="bodyStrong" numberOfLines={1}>{e.name}</Txt>
+        <Txt variant="caption" numberOfLines={1}>{[e.bodyPart, e.equipment].filter(Boolean).join(' · ')}</Txt>
+        {m ? <Badge label={m.media_off ? 'Sin video' : 'Video de Fierro'} tone={m.media_off ? 'muted' : 'oro'} /> : null}
+      </View>
+      <Icon name="right" color={colors.inkMuted} />
+    </Row>
   );
 }
 

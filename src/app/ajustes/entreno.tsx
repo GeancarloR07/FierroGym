@@ -1,10 +1,13 @@
+import { router } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
 import { ScrollView, View } from 'react-native';
 
-import { Chip, Option, SectionLabel, SwitchRow, Txt } from '@/components/ui';
+import { Chip, LinkRow, Option, SectionLabel, SwitchRow, Txt } from '@/components/ui';
 import { EXPERIENCE_LABEL, formatClock, recommendedRest, type Experience } from '@/lib/rest';
 import type { Unit } from '@/lib/units';
 import type { WarmupMode } from '@/lib/warmup';
-import { useSettings } from '@/state/settings';
+import { getHiddenMedia } from '@/db/repo';
+import { useLoad, useSettings } from '@/state/settings';
 import { column, spacing } from '@/theme';
 
 const WARMUP_OPTIONS: { mode: WarmupMode; title: string; detail: string }[] = [
@@ -15,6 +18,8 @@ const WARMUP_OPTIONS: { mode: WarmupMode; title: string; detail: string }[] = [
 
 export default function AjustesEntreno() {
   const { settings, update } = useSettings();
+  const db = useSQLiteContext();
+  const { data: hidden } = useLoad(() => getHiddenMedia(db), [db]);
   if (!settings) return null;
   return (
     <ScrollView contentContainerStyle={{ ...column, paddingBottom: spacing[8] * 2 }}>
@@ -57,13 +62,14 @@ export default function AjustesEntreno() {
       </View>
       <Note>Son más livianas, para llegar listo al peso de trabajo. No cuentan para tus récords. Si tu entrenador fijó otra cosa en un ejercicio, eso manda.</Note>
 
-      <SectionLabel>Para avanzados</SectionLabel>
+      <SectionLabel>Más</SectionLabel>
       <SwitchRow
         title="Anotar cuántas te quedaban"
         detail="En cada serie, las repeticiones que habrías podido hacer de más (0 = no salía ni una)"
         value={settings.trackRir}
         onChange={(v) => update('track_rir', v ? '1' : '0')}
       />
+      <LinkRow title="Videos ocultos" detail={hidden?.length ? `${hidden.length} ${hidden.length === 1 ? 'ejercicio' : 'ejercicios'}` : 'Ninguno'} onPress={() => router.push('/ajustes/videos')} />
     </ScrollView>
   );
 }
