@@ -1,6 +1,7 @@
 // Pruebas de la lógica pura (sin teléfono): npx tsx scripts/test-logic.ts
 import assert from 'node:assert/strict';
 
+import { cardioLine, cardioMinutes, correctWatch, elapsedOf, formatStopwatch, MAX_CARDIO_S, minutesByWeek, sessionLine, shouldRing, startWatch, untilGoal } from '../src/lib/cardio';
 import { DEFAULT_GYM, solvePlates, type GymConfig } from '../src/lib/plates';
 import { buildSets, previousFor, volumeKg, type PrevSet, type SetType } from '../src/lib/prefill';
 import { formatClock, formatDuration, recommendedRest, resolveRest } from '../src/lib/rest';
@@ -410,6 +411,56 @@ test('Rol: dentro de un gimnasio, cambiar exige lo que toca', () => {
   const dejar = roleStep('entreno', dueno);
   assert.ok(dejar.kind === 'bloqueado' && !dejar.leave, 'el dueño no puede salirse: primero pasa el gimnasio');
   assert.equal(currentRole({ name: 'Titán', role: 'trainer' }), 'entrenador');
+});
+
+// ── Cardio ──
+test('Cardio: el tiempo sale de la hora de inicio (no se pierde al bloquear la pantalla)', () => {
+  const t0 = 1_000_000;
+  const w = startWatch('s', 'Caminadora', 0, 1200, t0);
+  assert.equal(elapsedOf(w, t0 + 750_000), 750);
+  assert.equal(untilGoal(w, t0 + 750_000), 450);
+  // Pausar guarda el tiempo; al seguir, arranca desde ahí.
+  const w2 = startWatch('s', 'Caminadora', elapsedOf(w, t0 + 750_000), 1200, t0 + 9_000_000);
+  assert.equal(elapsedOf(w2, t0 + 9_000_000 + 60_000), 810);
+  assert.equal(elapsedOf(w, t0 - 5000), 0, 'si cambian la hora del celular, nunca da negativo');
+  assert.equal(elapsedOf(w, t0 + 99 * 3600_000), MAX_CARDIO_S, 'olvidado prendido: máximo 6 horas');
+});
+test('Cardio: la campana suena una sola vez al llegar a la meta y el tiempo sigue', () => {
+  const w = startWatch('s', 'Remo', 0, 600, 0);
+  assert.equal(shouldRing(w, 599_000), false);
+  assert.equal(shouldRing(w, 600_000), true);
+  assert.equal(shouldRing({ ...w, rang: true }, 700_000), false);
+  assert.equal(elapsedOf(w, 700_000), 700);
+  assert.equal(startWatch('s', 'Remo', 650, 600, 0).rang, true, 'si ya la había cumplido, no vuelve a sonar');
+  assert.equal(shouldRing(startWatch('s', 'Remo', 0, null, 0), 9e6), false, 'sin meta no suena');
+});
+test('Cardio: corregir el tiempo no para el cronómetro', () => {
+  const w = correctWatch(startWatch('s', 'Elíptica', 0, 1200, 0), 900, 60_000);
+  assert.equal(elapsedOf(w, 60_000), 900);
+  assert.equal(elapsedOf(w, 90_000), 930);
+  assert.equal(untilGoal(w, 90_000), 270);
+  assert.equal(elapsedOf(correctWatch(w, -5, 0), 0), 0);
+});
+test('Cardio: cómo se lee', () => {
+  assert.equal(formatStopwatch(750), '12:30');
+  assert.equal(formatStopwatch(5), '0:05');
+  assert.equal(formatStopwatch(3725), '1:02:05');
+  assert.deepEqual([cardioMinutes(0), cardioMinutes(10), cardioMinutes(1230)], [0, 1, 21]);
+  assert.equal(cardioLine(20), '20 min de cardio');
+  assert.equal(sessionLine(12, 1200), '12 series · 20 min de cardio');
+  assert.equal(sessionLine(0, 1200), '20 min de cardio');
+  assert.equal(sessionLine(1, 0), '1 serie');
+});
+test('Cardio: minutos por semana', () => {
+  const monday = startOfWeek(new Date('2026-12-16T12:00:00'));
+  const prev = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() - 7);
+  const at = (d: Date, h: number) => new Date(d.getTime() + h * 3600_000).toISOString();
+  const s = [{ date: at(monday, 5), seconds: 1200 }, { date: at(monday, 30), seconds: 600 }, { date: at(monday, -1), seconds: 900 }, { date: '2020-01-01T00:00:00Z', seconds: 999 }];
+  assert.deepEqual(minutesByWeek(s, [prev.getTime(), monday.getTime()]), [15, 30]);
+});
+test('Cardio: la rutina suma sus minutos al tiempo estimado', () => {
+  assert.equal(estimateMinutes([{ sets: 1, restSeconds: 60, cardio: true, cardioMin: 30 }]), 30);
+  assert.equal(estimateMinutes([{ sets: 1, restSeconds: 60, cardio: true, cardioMin: null }]), 20);
 });
 
 console.log(`\n${passed} pruebas pasaron`);

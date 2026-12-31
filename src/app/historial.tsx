@@ -4,6 +4,7 @@ import { ScrollView, View } from 'react-native';
 
 import { Divider, Empty, Row, SectionLabel, Txt } from '@/components/ui';
 import { listHistory, type HistoryItem } from '@/db/repo';
+import { sessionLine } from '@/lib/cardio';
 import { formatDuration } from '@/lib/rest';
 import { formatNumber, fromKg } from '@/lib/units';
 import { useLoad, useSettings } from '@/state/settings';
@@ -44,7 +45,7 @@ export default function Historial() {
                   <View style={{ flex: 1 }}>
                     <Txt variant="bodyStrong">{w.name}</Txt>
                     <Txt variant="caption">
-                      {formatDuration(minutes)} · {w.sets} {w.sets === 1 ? 'serie' : 'series'} · {formatNumber(Math.round(fromKg(w.volumeKg, settings.unit)))} {settings.unit}
+                      {[formatDuration(minutes), sessionLine(w.sets, w.cardioS), w.volumeKg ? `${formatNumber(Math.round(fromKg(w.volumeKg, settings.unit)))} ${settings.unit}` : null].filter(Boolean).join(' · ')}
                     </Txt>
                   </View>
                 </Row>

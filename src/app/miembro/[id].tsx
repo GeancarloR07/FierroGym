@@ -5,8 +5,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Sparkline } from '@/components/line-chart';
 import { Badge, Button, Card, Divider, ExerciseThumb, Icon, Row, SectionLabel, Txt } from '@/components/ui';
+import { WeekBars } from '@/components/week-bars';
 import { getExercise } from '@/data/exercises';
 import { MEASURES } from '@/db/progress';
+import { sessionLine } from '@/lib/cardio';
 import { formatNumber, formatWeight } from '@/lib/units';
 import { cachedMember, rememberMember, type MemberDetail } from '@/state/member-cache';
 import { ask, notify } from '@/lib/ask';
@@ -137,7 +139,7 @@ export default function Miembro() {
             <View style={{ flex: 1 }}>
               <Txt variant="bodyStrong">{r.name}</Txt>
               <Txt variant="caption">
-                {r.exercises.length} ejercicios{r.assigned_by_name ? ` · de ${r.assigned_by_name}` : ''}
+                {r.exercises.length} {r.exercises.length === 1 ? 'ejercicio' : 'ejercicios'}{r.assigned_by_name ? ` · de ${r.assigned_by_name}` : ''}
               </Txt>
             </View>
             <Icon name="right" color={colors.inkMuted} />
@@ -157,7 +159,7 @@ export default function Miembro() {
               <Row onPress={() => router.push({ pathname: '/miembro/rutina', params: { member: id, copy: r.id } })}>
                 <View style={{ flex: 1 }}>
                   <Txt variant="bodyStrong">{r.name}</Txt>
-                  <Txt variant="caption">{r.exercises.length} ejercicios · toca para ajustarla y mandársela como tuya</Txt>
+                  <Txt variant="caption">{r.exercises.length} {r.exercises.length === 1 ? 'ejercicio' : 'ejercicios'} · toca para ajustarla y mandársela como tuya</Txt>
                 </View>
                 <Icon name="right" color={colors.inkMuted} />
               </Row>
@@ -196,6 +198,15 @@ export default function Miembro() {
         <Button title={allEx ? 'Ver menos' : `Ver los ${d.exercises.length}`} variant="ghost" onPress={() => setAllEx(!allEx)} style={{ alignSelf: 'flex-start', marginLeft: spacing[2] }} />
       ) : null}
 
+      {d.cardio?.some((w) => w.minutes > 0) ? (
+        <>
+          <SectionLabel>Cardio por semana</SectionLabel>
+          <Card style={{ marginHorizontal: spacing[4] }}>
+            <WeekBars weeks={d.cardio.map((w) => ({ start: new Date(`${w.week}T00:00:00`), minutes: w.minutes }))} />
+          </Card>
+        </>
+      ) : null}
+
       <SectionLabel>Últimos entrenos</SectionLabel>
       {d.workouts.length === 0 ? <Txt variant="caption" style={{ paddingHorizontal: spacing[4] }}>Sin entrenos todavía.</Txt> : null}
       {workouts.map((w, i) => (
@@ -205,7 +216,7 @@ export default function Miembro() {
             <View style={{ flex: 1 }}>
               <Txt variant="bodyStrong">{w.name}</Txt>
               <Txt variant="caption">
-                {fmtDate(w.started_at)} · {w.sets} series · {formatWeight(w.volume_kg, unit)} en total
+                {[fmtDate(w.started_at), sessionLine(w.sets, w.cardio_s ?? 0), w.volume_kg ? `${formatWeight(w.volume_kg, unit)} en total` : null].filter(Boolean).join(' · ')}
               </Txt>
             </View>
           </Row>

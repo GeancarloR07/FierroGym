@@ -8,17 +8,20 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Chip, ExerciseThumb, Icon, IconButton, Tap, Txt } from '@/components/ui';
 import { BODY_PARTS, searchExercises, type Exercise } from '@/data/exercises';
 import { useCatalogVersion } from '@/gym/version';
-import { addRoutineExercises, addWorkoutExercises } from '@/db/repo';
+import { addRoutineExercises, addWorkoutExercises, startCardio } from '@/db/repo';
 import { setPicked as sendToEditor } from '@/state/pick-store';
 import { colors, fonts, radius, spacing, TOUCH } from '@/theme';
 
-/** Selector de ejercicios. Recibe `routineId` o `workoutId` y agrega lo elegido ahí. */
+/**
+ * Selector de ejercicios. Recibe `routineId` o `workoutId` y agrega lo elegido ahí.
+ * Con `cardio`, empieza un entreno de solo cardio. `part` = el grupo con el que abre.
+ */
 export default function Ejercicios() {
-  const { routineId, workoutId, pick } = useLocalSearchParams<{ routineId?: string; workoutId?: string; pick?: string }>();
+  const { routineId, workoutId, pick, cardio, part: startPart } = useLocalSearchParams<{ routineId?: string; workoutId?: string; pick?: string; cardio?: string; part?: string }>();
   const db = useSQLiteContext();
   const insets = useSafeAreaInsets();
   const [q, setQ] = useState('');
-  const [part, setPart] = useState<string | null>(null);
+  const [part, setPart] = useState<string | null>(cardio ? 'Cardio' : (startPart ?? null));
   const [picked, setPicked] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -43,6 +46,11 @@ export default function Ejercicios() {
     setSaving(true);
     if (routineId) await addRoutineExercises(db, routineId, picked.map((id) => ({ id })));
     if (workoutId) await addWorkoutExercises(db, workoutId, picked);
+    if (cardio) {
+      for (const id of picked) await startCardio(db, id);
+      router.replace('/entreno');
+      return;
+    }
     router.back();
   }
 

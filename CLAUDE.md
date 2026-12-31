@@ -27,6 +27,7 @@ CI=1 npx expo start       # unos segundos, para regenerar las rutas tipadas tras
 |---|---|
 | `src/app/` | Pantallas (expo-router). `(tabs)/_layout.tsx`: máx. 5 pestañas; se esconden con `hidden`. En el navegador manda `(tabs)/_layout.web.tsx` (menú a la izquierda): **si agregas una pestaña, va en los dos**. Los ajustes viven en `ajustes/` y se entra por la pestaña Perfil. |
 | `src/components/entreno/` | El entreno, un ejercicio a la vez. A dónde sigue después de cada serie lo decide `lib/workout-flow.ts` (puro, con pruebas). |
+| `src/state/cardio-timer.tsx`, `src/lib/cardio.ts` | Cronómetro de cardio: guarda la hora de inicio en el ajuste local `cardio`; en pausa, el tiempo está en `sets.duration_s`. Las series con `duration_s` no cuentan en fuerza (igual que las `warmup`). |
 | `src/db/schema.ts` | SQLite local. Migraciones con `PRAGMA user_version`. **Subir `SCHEMA_VERSION`** y agregar el paso; nunca editar uno viejo. `BACKUP_TABLES` = lo que va al respaldo JSON. |
 | `src/db/repo.ts`, `progress.ts` | Consultas. |
 | `src/sync/engine.ts` | `SYNC_TABLES`, `SYNC_SETTINGS`, outbox, push/pull, `wipeLocal`. |
@@ -36,8 +37,8 @@ CI=1 npx expo start       # unos segundos, para regenerar las rutas tipadas tras
 | `src/lib/` | Lógica pura con pruebas: progresión, descanso, discos (`plates.ts`), unidades, prellenado. |
 | `src/components/ui.tsx` | `Tap` (respuesta al tocar), `Card`, `LinkRow`, `SwitchRow`, íconos, `ExerciseThumb`. `sheet.tsx`: hoja de opciones desde abajo; para abrir otra cosa desde ella usa `afterClose`. Úsalos, no crees otros parecidos. |
 | `src/theme/` | Colores y tipografía (paleta Noche, Big Shoulders Display + Barlow). Nada de colores sueltos en las pantallas. |
-| `supabase/migrations/` | SQL del servidor. **Ya aplicadas en la nube: 0001–0004. Nunca las edites**; lo nuevo va en `0005_...sql`, `0006_...`. |
-| `scripts/` | Pruebas (`test-*.ts`), PGlite (`pg-server.ts`), Supabase falso. |
+| `supabase/migrations/` | SQL del servidor. **Ya aplicadas en la nube: 0001–0005. Nunca las edites.** `0006` en adelante están escritas y probadas, pero falta aplicarlas (ver `docs/pruebas.md`). |
+| `scripts/` | Pruebas (`test-*.ts`), PGlite (`pg-server.ts`), Supabase falso con un gimnasio de prueba ya armado (`demo-data.ts`). |
 | `docs/` | `seguridad.md` (15 ataques), `leyes-ux.md` (15 leyes), `fase5-spec.md`. |
 
 ## Reglas de seguridad (no negociables)

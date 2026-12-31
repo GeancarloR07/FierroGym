@@ -134,6 +134,7 @@ const styles = StyleSheet.create({
   value: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: TOUCH + 8 },
   input: {
     flex: 1,
+    minWidth: 0, // en el navegador, un campo de texto no se encoge solo y empuja los botones
     textAlign: 'center',
     fontFamily: fonts.display,
     fontSize: 36,

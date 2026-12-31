@@ -90,6 +90,12 @@ const MIGRATIONS: string[] = [
   ALTER TABLE routine_exercises ADD COLUMN warmup TEXT;
   ALTER TABLE workout_exercises ADD COLUMN warmup TEXT;
   `,
+  // v7 — fase 5.2: cardio con cronómetro. El tiempo de la serie (segundos) y los minutos meta.
+  `
+  ALTER TABLE sets ADD COLUMN duration_s INTEGER;
+  ALTER TABLE routine_exercises ADD COLUMN cardio_min INTEGER;
+  ALTER TABLE workout_exercises ADD COLUMN cardio_min INTEGER;
+  `,
 ];
 
 /** Tablas que entran en el respaldo (en orden de inserción, por las referencias). */
@@ -107,7 +113,7 @@ export const BACKUP_TABLES = [
   'achievements',
 ] as const;
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 export async function migrate(db: SQLiteDatabase): Promise<void> {
   await db.execAsync('PRAGMA foreign_keys = ON;');

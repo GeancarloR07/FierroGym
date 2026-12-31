@@ -191,6 +191,7 @@ async function main() {
   assert.equal((await repo.listHistory(db)).length, before2.length);
 
   await testWarmups(db, repo, progress);
+  await testCardio(db as never, repo, progress);
 
   const outbox = await (db as unknown as FakeDb).getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM outbox');
   assert.ok(outbox!.n > 20, 'cada cambio queda en la cola para sincronizar');
@@ -277,6 +278,75 @@ async function testWarmups(db: never, repo: typeof import('../src/db/repo'), pro
   console.log('✓ Aproximaciones: en orden, sin copiarse y sin contar en ninguna estadística');
 }
 
+/** El cardio se mide en tiempo y no entra en ninguna cuenta de fuerza. */
+async function testCardio(db: never, repo: typeof import('../src/db/repo'), progress: typeof import('../src/db/progress')) {
+  // Las máquinas de siempre están, en español y con sus pasos.
+  const { CARDIO_PICKS } = require('../src/data/cardio') as typeof import('../src/data/cardio');
+  const { getExercise, searchExercises } = require('../src/data/exercises') as typeof import('../src/data/exercises');
+  const picks = CARDIO_PICKS.map((id) => getExercise(id));
+  assert.ok(picks.every((e) => e?.kind === 'cardio' && e.steps.length > 0));
+  assert.deepEqual(picks.map((e) => e!.name).sort(), ['Bicicleta estática', 'Caminadora', 'Caminar', 'Correr', 'Elíptica', 'Escaladora', 'Remo', 'Saltar lazo']);
+  assert.ok(searchExercises('caminadora', null).some((e) => e.id === '3666'));
+
+  const now = new Date();
+  const strength = async () => {
+    const { from: _f, to: _t, ...report } = await progress.report(db, 90);
+    const { sets, volumeKg } = await progress.monthSummary(db, now.getFullYear(), now.getMonth());
+    return {
+      records: (await progress.allRecords(db)).length,
+      trained: (await progress.trainedExercises(db)).map((e) => e.exerciseId),
+      week: (await progress.weekMuscles(db)).sets,
+      month: { sets, volumeKg },
+      report: { ...report, workouts: 0 },
+    };
+  };
+  const before = await strength();
+  const weekBefore = await progress.weekCardio(db);
+
+  // Con meta en la rutina: una sola serie, con los minutos del plan.
+  const rid = await repo.createRoutine(db, 'Con cardio');
+  await repo.addRoutineExercises(db, rid, [{ id: '3666', sets: 3 }]);
+  let re = (await repo.getRoutine(db, rid))!.exercises[0];
+  assert.deepEqual([re.sets, re.cardioMin], [1, 20]);
+  await repo.setRoutineExerciseCardio(db, re.id, 35);
+  re = (await repo.getRoutine(db, rid))!.exercises[0];
+  assert.equal(re.cardioMin, 35);
+  const w = await repo.startWorkout(db, rid);
+  let we = (await repo.getWorkout(db, w))!.exercises[0];
+  assert.equal(we.cardioMin, 35);
+  assert.deepEqual(we.sets.map((s) => [s.type, s.weightKg, s.reps, s.durationS, s.done]), [['normal', null, null, null, false]]);
+  await repo.setWorkoutExerciseCardio(db, we.id, null);
+
+  // Quedó en pausa sin tocar "Terminar": al terminar el entreno, el tiempo cuenta igual. Lo que no se hizo, no.
+  const [remo] = await repo.addWorkoutExercises(db, w, ['fierro-remo']);
+  await repo.updateSet(db, we.sets[0].id, { durationS: 1230 });
+  await repo.finishWorkout(db, w);
+  const done = (await repo.getWorkout(db, w))!;
+  assert.equal(done.exercises.length, 1);
+  assert.ok(!done.exercises.some((e) => e.id === remo));
+  assert.deepEqual(done.exercises[0].sets.map((s) => [s.durationS, s.done]), [[1230, true]]);
+  assert.equal(done.exercises[0].cardioMin, null);
+
+  assert.deepEqual(await strength(), before, 'récords, volumen, series del mes, reporte y músculos no cambian');
+  assert.equal((await progress.weekCardio(db)) - weekBefore, 1230);
+  const s = (await progress.cardioSessions(db))[0];
+  assert.deepEqual([s.workoutId, s.exerciseId, s.seconds], [w, '3666', 1230]);
+  const h = (await repo.listHistory(db)).find((x) => x.id === w)!;
+  assert.deepEqual([h.sets, h.volumeKg, h.cardioS], [0, 0, 1230]);
+
+  // Solo cardio desde el inicio; la próxima vez recuerda cuánto hizo.
+  await repo.startCardio(db, '3666');
+  const active = (await repo.getActiveWorkout(db))!;
+  assert.equal(active.name, 'Cardio');
+  we = (await repo.getWorkout(db, active.id))!.exercises[0];
+  assert.equal(we.previous[0].durationS, 1230);
+  await repo.startCardio(db, '2612');
+  assert.equal((await repo.getWorkout(db, active.id))!.exercises.length, 2, 'con un entreno en curso, se agrega ahí');
+  await repo.discardWorkout(db, active.id);
+  await repo.deleteRoutine(db, rid);
+  console.log('✓ Cardio: una serie con su tiempo, meta de la rutina y sin contar en fuerza');
+}
+
 /** Un celular con la versión 5 se actualiza sin perder nada. */
 async function testMigrationV6() {
   const { migrate, SCHEMA_VERSION } = require('../src/db/schema') as typeof import('../src/db/schema');
@@ -285,20 +355,20 @@ async function testMigrationV6() {
   const db = raw as never;
   await migrate(db);
   // Vuelve a dejar la base como estaba en la versión 5, con datos.
+  await raw.execAsync('ALTER TABLE sets DROP COLUMN duration_s; ALTER TABLE routine_exercises DROP COLUMN cardio_min; ALTER TABLE workout_exercises DROP COLUMN cardio_min;');
   await raw.execAsync('ALTER TABLE routine_exercises DROP COLUMN warmup; ALTER TABLE workout_exercises DROP COLUMN warmup; PRAGMA user_version = 5;');
   const t = new Date().toISOString();
   await raw.runAsync("INSERT INTO routines (id, name, created_at, updated_at) VALUES ('r', 'Pecho', ?, ?)", t, t);
   await raw.runAsync("INSERT INTO routine_exercises (id, routine_id, exercise_id, position, sets, created_at, updated_at) VALUES ('re', 'r', '0025', 0, 4, ?, ?)", t, t);
   await migrate(db);
-  assert.equal((await raw.getFirstAsync<{ user_version: number }>('PRAGMA user_version'))!.user_version, 6);
-  assert.equal(SCHEMA_VERSION, 6);
+  assert.equal((await raw.getFirstAsync<{ user_version: number }>('PRAGMA user_version'))!.user_version, SCHEMA_VERSION);
   const r = (await repo.getRoutine(db, 'r'))!;
-  assert.deepEqual([r.name, r.exercises[0].sets, r.exercises[0].warmup], ['Pecho', 4, null]);
+  assert.deepEqual([r.name, r.exercises[0].sets, r.exercises[0].warmup, r.exercises[0].cardioMin], ['Pecho', 4, null, null]);
   // Lo que fijó el entrenador en la rutina pasa al entreno.
   await raw.runAsync("UPDATE routine_exercises SET warmup = 'off' WHERE id = 're'");
   const w = await repo.startWorkout(db, 'r');
   assert.equal((await repo.getWorkout(db, w))!.exercises[0].warmup, 'off');
-  console.log('✓ Migración 5 → 6 conserva los datos');
+  console.log('✓ Migración de la versión 5 a la de hoy: conserva los datos');
 }
 
 async function testSessionStorage() {

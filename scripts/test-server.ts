@@ -27,7 +27,7 @@ async function main() {
   const t0 = iso(new Date(Date.now() - 60000));
   const w1 = { id: 'w1', routine_id: null, name: 'Torso', started_at: t0, finished_at: t0, notes: null, created_at: t0, updated_at: t0, deleted_at: null };
   const we1 = { id: 'we1', workout_id: 'w1', exercise_id: '0025', position: 0, rep_min: 6, rep_max: 10, rest_seconds: null, superset_group: null, increment_kg: null, progression: 'double', created_at: t0, updated_at: t0, deleted_at: null };
-  const set1 = { id: 's1', workout_exercise_id: 'we1', position: 0, type: 'normal', weight_kg: 80, reps: 8, rir: null, done: 1, done_at: t0, created_at: t0, updated_at: t0, deleted_at: null };
+  const set1 = { id: 's1', workout_exercise_id: 'we1', position: 0, type: 'normal', weight_kg: 80, reps: 8, rir: null, duration_s: null, done: 1, done_at: t0, created_at: t0, updated_at: t0, deleted_at: null };
 
   await test('Subir y bajar: lo de Ana vuelve igual', async () => {
     await s.rpc(ana, 'sync_push', {
@@ -277,6 +277,63 @@ async function main() {
     await s.rpc(beto, 'sync_push', { p_changes: { tables: {}, settings: { onboarded: '1', warmup_mode: 'siempre' }, settings_updated_at: later } });
     assert.deepEqual(await ajustes(), { onboarded: '1' });
     await s.rpc(coach, 'trainer_delete_routine', { p_member: ana, p_routine_id: rid });
+  });
+
+  await test('Cardio: el entrenador pone solo los minutos; los límites los pone el servidor; la ficha suma por semana', async () => {
+    type D = {
+      routines: { id: string; exercises: { id: string; cardio_min: number | null }[] }[];
+      workouts: { id: string; sets: number; volume_kg: number; cardio_s: number }[];
+      exercises: { exercise_id: string }[];
+      cardio: { week: string; minutes: number }[];
+    };
+    const ficha = (m: string) => s.rpc<D>(coach, 'member_detail', { p_member: m });
+    const base = { sets: 1, rep_min: 8, rep_max: 12 };
+    const rutina = (exercises: unknown[], id: string | null = null) => ({ p_member: ana, p_routine: { id, name: 'Cardio', exercises } });
+    const minutos = async (rid: string) => (await ficha(ana)).routines.find((r) => r.id === rid)!.exercises;
+    const rid = await s.rpc<string>(coach, 'trainer_save_routine', rutina([
+      { ...base, exercise_id: '3666', cardio_min: 20 },
+      { ...base, exercise_id: '2138', cardio_min: 9999 },
+      { ...base, exercise_id: '2141', cardio_min: 0 },
+      { ...base, exercise_id: '2612' },
+    ]));
+    let ex = await minutos(rid);
+    assert.deepEqual(ex.map((e) => e.cardio_min), [20, 240, 1, null]);
+    // Una app sin actualizar no manda los minutos: se conservan. Mandar null los quita.
+    await s.rpc(coach, 'trainer_save_routine', rutina([{ ...base, id: ex[0].id, exercise_id: '3666' }, { ...base, id: ex[1].id, exercise_id: '2138', cardio_min: null }], rid));
+    ex = await minutos(rid);
+    assert.deepEqual(ex.map((e) => e.cardio_min), [20, null]);
+    // Ana no cambia lo que puso el entrenador; tampoco otro gimnasio ni alguien sin sesión.
+    const later = iso(new Date(Date.now() + 60000));
+    await s.rpc(ana, 'sync_push', { p_changes: { tables: { routine_exercises: [{ ...base, id: ex[0].id, routine_id: rid, exercise_id: '3666', position: 0, progression: 'double', cardio_min: 5, created_at: later, updated_at: later }] } } });
+    assert.equal((await minutos(rid))[0].cardio_min, 20);
+    const cambio = rutina([{ ...base, exercise_id: '3666', cardio_min: 5 }], rid);
+    await assert.rejects(s.rpc(ana, 'trainer_save_routine', cambio), /Solo para entrenadores/);
+    await assert.rejects(s.rpc(otroCoach, 'trainer_save_routine', cambio), /Solo para entrenadores/);
+    await assert.rejects(s.rpc(null, 'trainer_save_routine', cambio), /Inicia sesión/);
+    await s.rpc(coach, 'trainer_delete_routine', { p_member: ana, p_routine_id: rid });
+
+    // Beto hace 20 min hoy y 15 min hace una semana; sube tiempos imposibles y se recortan.
+    const antes = await ficha(beto);
+    const hoy = iso();
+    const hace7 = iso(new Date(Date.now() - 7 * 86400000));
+    const w = (id: string, d: string) => ({ ...w1, id, name: 'Cardio', started_at: d, finished_at: d, created_at: d, updated_at: d });
+    const we = (id: string, workout_id: string, cardio_min: number) => ({ ...we1, id, workout_id, exercise_id: '3666', cardio_min, created_at: hoy, updated_at: hoy });
+    const st = (id: string, workout_exercise_id: string, duration_s: number, done = 1) => ({ ...set1, id, workout_exercise_id, weight_kg: null, reps: null, duration_s, done, created_at: hoy, updated_at: hoy });
+    await s.rpc(beto, 'sync_push', { p_changes: { tables: {
+      workouts: [w('cw1', hoy), w('cw2', hace7)],
+      workout_exercises: [we('cwe1', 'cw1', 20), we('cwe2', 'cw2', 99999)],
+      sets: [st('cs1', 'cwe1', 1200), st('cs2', 'cwe2', 900), st('cs3', 'cwe2', 600, 0)],
+    } } });
+    const d = await ficha(beto);
+    assert.equal(d.cardio.length, 4);
+    assert.deepEqual(d.cardio.map((c) => c.minutes), [0, 0, 15, 20], 'de la semana más vieja a la actual; lo no hecho no cuenta');
+    const mio = d.workouts.find((x) => x.id === 'cw1')!;
+    assert.deepEqual([mio.sets, mio.volume_kg, mio.cardio_s], [0, 0, 1200]);
+    assert.deepEqual(d.exercises.map((e) => e.exercise_id), antes.exercises.map((e) => e.exercise_id), 'el cardio no entra en la fuerza');
+    assert.equal((await s.db.query<{ cardio_min: number }>(`select cardio_min from workout_exercises where id = 'cwe2'`)).rows[0].cardio_min, 240);
+    await s.rpc(beto, 'sync_push', { p_changes: { tables: { sets: [{ ...st('cs3', 'cwe2', 999999), updated_at: later }] } } });
+    assert.equal((await s.db.query<{ duration_s: number }>(`select duration_s from sets where id = 'cs3'`)).rows[0].duration_s, 21600);
+    await assert.rejects(s.rpc(ana, 'member_detail', { p_member: beto }), /Solo para entrenadores/);
   });
 
   await test('Ataque 9 (fuerza bruta): 5 códigos malos y espera 15 minutos; queda registrado', async () => {

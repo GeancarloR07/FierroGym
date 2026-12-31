@@ -162,6 +162,31 @@ async function main() {
     await engine.syncOnce(A, transportFor(ana), ana);
   });
 
+  await test('Cardio: los minutos del entrenador bajan y el tiempo llega a un celular nuevo', async () => {
+    const rid = await server.rpc<string>(coach, 'trainer_save_routine', {
+      p_member: ana,
+      p_routine: { name: 'Con cardio', exercises: [{ exercise_id: '3666', sets: 1, rep_min: 8, rep_max: 12, cardio_min: 25 }] },
+    });
+    await engine.syncOnce(A, transportFor(ana), ana);
+    assert.equal((await repo.getRoutine(A, rid))!.exercises[0].cardioMin, 25);
+    const w = await repo.startWorkout(A, rid);
+    const we = (await repo.getWorkout(A, w))!.exercises[0];
+    assert.equal(we.cardioMin, 25);
+    await repo.updateSet(A, we.sets[0].id, { durationS: 1510, done: true });
+    // El cronómetro es de este celular: no viaja.
+    await repo.setSetting(A, 'cardio', JSON.stringify({ setId: 'x' }));
+    await engine.syncOnce(A, transportFor(ana), ana);
+    const nuevo = await phone();
+    await engine.syncOnce(nuevo, transportFor(ana), ana);
+    const got = (await repo.getWorkout(nuevo, w))!.exercises[0];
+    assert.deepEqual([got.cardioMin, got.sets.length, got.sets[0].durationS, got.sets[0].done], [25, 1, 1510, true]);
+    const local = await (nuevo as unknown as { getFirstAsync: (q: string) => Promise<unknown> }).getFirstAsync("SELECT value FROM settings WHERE key = 'cardio'");
+    assert.ok(!local);
+    await repo.discardWorkout(A, w);
+    await server.rpc(coach, 'trainer_delete_routine', { p_member: ana, p_routine_id: rid });
+    await engine.syncOnce(A, transportFor(ana), ana);
+  });
+
   await test('El entrenador ve el progreso de Ana tal como entrenó', async () => {
     const o = await server.rpc<{ name: string; last_28: number; weekly_goal: number; unit: string }[]>(coach, 'gym_overview');
     const a = o.find((x) => x.name === 'Ana')!;

@@ -17,7 +17,7 @@ async function track(db: SQLiteDatabase, table: string, id: string, op: 'insert'
 
 type DoneSetRow = { exerciseId: string; workoutId: string; date: string; type: SetType; weightKg: number | null; reps: number | null };
 
-/** Todas las series completadas de entrenos terminados (sin aproximaciones), en orden. */
+/** Todas las series completadas de entrenos terminados (sin aproximaciones ni cardio), en orden. */
 async function doneSets(db: SQLiteDatabase, exerciseId?: string, beforeWorkoutId?: string): Promise<DoneSetRow[]> {
   return db.getAllAsync<DoneSetRow>(
     `SELECT we.exercise_id AS exerciseId, w.id AS workoutId, w.started_at AS date,
@@ -25,7 +25,7 @@ async function doneSets(db: SQLiteDatabase, exerciseId?: string, beforeWorkoutId
      FROM sets s
      JOIN workout_exercises we ON we.id = s.workout_exercise_id AND we.deleted_at IS NULL
      JOIN workouts w ON w.id = we.workout_id AND w.deleted_at IS NULL AND w.finished_at IS NOT NULL
-     WHERE s.done = 1 AND s.deleted_at IS NULL AND s.type != 'warmup'
+     WHERE s.done = 1 AND s.deleted_at IS NULL AND s.type != 'warmup' AND s.duration_s IS NULL
        ${exerciseId ? 'AND we.exercise_id = ?' : ''}
        ${beforeWorkoutId ? 'AND w.id != ?' : ''}
      ORDER BY w.started_at, s.position`,
@@ -93,7 +93,7 @@ export async function weekMuscles(db: SQLiteDatabase, ref = new Date()): Promise
     `SELECT we.exercise_id AS exerciseId, COUNT(s.id) AS n
      FROM sets s JOIN workout_exercises we ON we.id = s.workout_exercise_id AND we.deleted_at IS NULL
      JOIN workouts w ON w.id = we.workout_id AND w.deleted_at IS NULL AND w.finished_at IS NOT NULL
-     WHERE s.done = 1 AND s.deleted_at IS NULL AND s.type != 'warmup' AND w.started_at >= ?
+     WHERE s.done = 1 AND s.deleted_at IS NULL AND s.type != 'warmup' AND s.duration_s IS NULL AND w.started_at >= ?
      GROUP BY we.exercise_id`,
     since,
   );
@@ -107,6 +107,33 @@ export async function weekMuscles(db: SQLiteDatabase, ref = new Date()): Promise
     since,
   );
   return { sets, workouts: w?.n ?? 0 };
+}
+
+export type CardioSession = { workoutId: string; exerciseId: string; date: string; seconds: number };
+
+/** Sesiones de cardio con cronómetro, de la más reciente a la más vieja. */
+export async function cardioSessions(db: SQLiteDatabase, limit = 60): Promise<CardioSession[]> {
+  return db.getAllAsync<CardioSession>(
+    `SELECT w.id AS workoutId, we.exercise_id AS exerciseId, w.started_at AS date, SUM(s.duration_s) AS seconds
+     FROM sets s JOIN workout_exercises we ON we.id = s.workout_exercise_id AND we.deleted_at IS NULL
+     JOIN workouts w ON w.id = we.workout_id AND w.deleted_at IS NULL AND w.finished_at IS NOT NULL
+     WHERE s.done = 1 AND s.deleted_at IS NULL AND s.duration_s > 0
+     GROUP BY we.id ORDER BY w.started_at DESC, we.position DESC LIMIT ?`,
+    limit,
+  );
+}
+
+/** Segundos de cardio desde el lunes. */
+export async function weekCardio(db: SQLiteDatabase, ref = new Date()): Promise<number> {
+  const since = startOfWeek(ref).toISOString();
+  const r = await db.getFirstAsync<{ s: number }>(
+    `SELECT COALESCE(SUM(s.duration_s), 0) AS s
+     FROM sets s JOIN workout_exercises we ON we.id = s.workout_exercise_id AND we.deleted_at IS NULL
+     JOIN workouts w ON w.id = we.workout_id AND w.deleted_at IS NULL AND w.finished_at IS NOT NULL
+     WHERE s.done = 1 AND s.deleted_at IS NULL AND w.started_at >= ?`,
+    since,
+  );
+  return r?.s ?? 0;
 }
 
 /** La rutina que sigue: la siguiente a la última que entrenaste (rotación). */
@@ -236,7 +263,7 @@ export async function report(db: SQLiteDatabase, days = 90): Promise<Report> {
             COALESCE(SUM(COALESCE(s.weight_kg, 0) * COALESCE(s.reps, 0)), 0) AS volumeKg
      FROM workouts w
      LEFT JOIN workout_exercises we ON we.workout_id = w.id AND we.deleted_at IS NULL
-     LEFT JOIN sets s ON s.workout_exercise_id = we.id AND s.deleted_at IS NULL AND s.done = 1 AND s.type != 'warmup'
+     LEFT JOIN sets s ON s.workout_exercise_id = we.id AND s.deleted_at IS NULL AND s.done = 1 AND s.type != 'warmup' AND s.duration_s IS NULL
      WHERE w.finished_at IS NOT NULL AND w.deleted_at IS NULL AND w.started_at >= ?`,
     f,
   );
@@ -284,7 +311,7 @@ export async function motivationStats(db: SQLiteDatabase, goal: number): Promise
     `SELECT COALESCE(SUM(COALESCE(s.weight_kg, 0) * COALESCE(s.reps, 0)), 0) AS v
      FROM sets s JOIN workout_exercises we ON we.id = s.workout_exercise_id AND we.deleted_at IS NULL
      JOIN workouts w ON w.id = we.workout_id AND w.deleted_at IS NULL AND w.finished_at IS NOT NULL
-     WHERE s.done = 1 AND s.deleted_at IS NULL AND s.type != 'warmup'`,
+     WHERE s.done = 1 AND s.deleted_at IS NULL AND s.type != 'warmup' AND s.duration_s IS NULL`,
   );
   const [records, ms, photos] = await Promise.all([allRecords(db), listMeasurements(db), listPhotoSessions(db)]);
   return {
@@ -340,7 +367,7 @@ export async function monthSummary(db: SQLiteDatabase, year: number, month: numb
             COALESCE(SUM(COALESCE(s.weight_kg, 0) * COALESCE(s.reps, 0)), 0) AS v
      FROM sets s JOIN workout_exercises we ON we.id = s.workout_exercise_id AND we.deleted_at IS NULL
      JOIN workouts w ON w.id = we.workout_id AND w.deleted_at IS NULL AND w.finished_at IS NOT NULL
-     WHERE s.done = 1 AND s.deleted_at IS NULL AND s.type != 'warmup' AND w.started_at >= ? AND w.started_at < ?
+     WHERE s.done = 1 AND s.deleted_at IS NULL AND s.type != 'warmup' AND s.duration_s IS NULL AND w.started_at >= ? AND w.started_at < ?
      GROUP BY we.exercise_id`,
     from,
     to,

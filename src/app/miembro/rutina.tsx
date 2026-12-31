@@ -4,11 +4,13 @@ import { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { CardioPicker } from '@/components/cardio-picker';
 import { RoutineExerciseCard, RoutineList, type RoutineItem } from '@/components/routine-exercise-card';
 import { Button, Card, Chip, Txt } from '@/components/ui';
 import { getExercise } from '@/data/exercises';
 import { getRoutine, listRoutines, type RoutineSummary } from '@/db/repo';
 import { ask, notify } from '@/lib/ask';
+import { DEFAULT_CARDIO_MIN } from '@/lib/cardio';
 import { defaultRange } from '@/lib/progression';
 import type { Experience } from '@/lib/rest';
 import { parseWarmupMode } from '@/lib/warmup';
@@ -23,8 +25,10 @@ let keySeq = 0;
 const newKey = () => `k${++keySeq}`;
 
 function fresh(exerciseId: string): Item {
-  const range = defaultRange(getExercise(exerciseId)?.kind ?? 'comp') ?? { min: 8, max: 12 };
-  return { key: newKey(), exerciseId, sets: 3, repMin: range.min, repMax: range.max, restSeconds: null, incrementKg: null, progression: 'double', warmup: null };
+  const kind = getExercise(exerciseId)?.kind ?? 'comp';
+  const range = defaultRange(kind) ?? { min: 8, max: 12 };
+  const cardio = kind === 'cardio';
+  return { key: newKey(), exerciseId, sets: cardio ? 1 : 3, cardioMin: cardio ? DEFAULT_CARDIO_MIN : null, repMin: range.min, repMax: range.max, restSeconds: null, incrementKg: null, progression: 'double', warmup: null };
 }
 
 /**
@@ -58,11 +62,13 @@ export default function RutinaMiembro() {
         incrementKg: e.increment_kg,
         progression: e.progression,
         warmup: parseWarmupMode(e.warmup),
+        cardioMin: e.cardio_min ?? null,
       })) ?? [],
   );
   const [mine, setMine] = useState<RoutineSummary[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [addingCardio, setAddingCardio] = useState(false);
 
   // Al volver del selector de ejercicios, se agregan los elegidos.
   useFocusEffect(
@@ -97,6 +103,7 @@ export default function RutinaMiembro() {
         incrementKg: e.incrementKg,
         progression: e.progression,
         warmup: e.warmup,
+        cardioMin: e.cardioMin,
       })),
     ]);
     if (!name.trim()) setName(r.name);
@@ -122,6 +129,7 @@ export default function RutinaMiembro() {
             increment_kg: it.incrementKg,
             progression: it.progression,
             warmup: it.warmup,
+            cardio_min: it.cardioMin,
           })),
         },
       });
@@ -193,6 +201,7 @@ export default function RutinaMiembro() {
         ) : null}
 
         <Button title="Agregar ejercicios" icon="plus" onPress={() => router.push({ pathname: '/ejercicios', params: { pick: '1' } })} />
+        <Button title="Agregar cardio" icon="timer" onPress={() => setAddingCardio(true)} />
         {mine == null ? (
           <Button title="Copiar de mis rutinas" variant="ghost" onPress={async () => setMine(await listRoutines(db))} style={{ alignSelf: 'flex-start' }} />
         ) : (
@@ -225,6 +234,16 @@ export default function RutinaMiembro() {
           />
         ) : null}
       </ScrollView>
+      <CardioPicker
+        visible={addingCardio}
+        onClose={() => setAddingCardio(false)}
+        onPick={(id) => {
+          const it = fresh(id);
+          setItems((l) => [...l, it]);
+          setOpen(it.key); // de una vez a poner los minutos
+        }}
+        onOther={() => router.push({ pathname: '/ejercicios', params: { pick: '1', part: 'Cardio' } })}
+      />
       <View style={[styles.footer, { paddingBottom: insets.bottom + spacing[3] }]}>
         <View style={column}>
         <Button

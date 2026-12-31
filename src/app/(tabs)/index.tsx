@@ -1,14 +1,16 @@
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
+import { useState } from 'react';
 import { View } from 'react-native';
 
+import { CardioPicker } from '@/components/cardio-picker';
 import { TabScreen } from '@/components/screen';
 import { Tip } from '@/components/tip';
 import { WeekGoal } from '@/components/week-goal';
 import { Badge, Button, Card, Divider, ExerciseThumb, Icon, Row, SectionLabel, Txt } from '@/components/ui';
 import { getExercise } from '@/data/exercises';
 import { listMeasurements, listPhotoSessions, nextRoutineId, weekGoalStatus } from '@/db/progress';
-import { getActiveWorkout, getRestPrefs, getRoutine, listHistory, listRoutines, newAssignedRoutines, startWorkout } from '@/db/repo';
+import { getActiveWorkout, getRestPrefs, getRoutine, listHistory, listRoutines, newAssignedRoutines, startCardio, startWorkout } from '@/db/repo';
 import { estimateMinutes } from '@/lib/progression';
 import { formatDuration, resolveRest } from '@/lib/rest';
 import { nextReevalDate } from '@/state/reminders';
@@ -24,6 +26,7 @@ export default function Home() {
   const db = useSQLiteContext();
   const { settings, update } = useSettings();
   const sync = useSync();
+  const [pickingCardio, setPickingCardio] = useState(false);
   const { data } = useLoad(async () => {
     const [active, routines, history, nextId, prefs, ms, photos, week] = await Promise.all([
       getActiveWorkout(db),
@@ -53,6 +56,8 @@ export default function Home() {
     estimateMinutes(
       r.exercises.map((re) => ({
         sets: re.sets,
+        cardio: getExercise(re.exerciseId)?.kind === 'cardio',
+        cardioMin: re.cardioMin,
         restSeconds: resolveRest({
           routineRest: re.restSeconds,
           exercisePref: prefs[re.exerciseId],
@@ -99,6 +104,7 @@ export default function Home() {
           <Txt>Escoge una rutina lista o arma la tuya. Después, la app te dice qué te toca cada día.</Txt>
           <Button title="Elegir mi rutina" variant="primary" icon="plus" onPress={() => router.push('/nueva-rutina')} />
           <Button title="Entrenar sin rutina" variant="ghost" onPress={() => start(null)} />
+          <Button title="Solo cardio" variant="ghost" onPress={() => setPickingCardio(true)} />
         </Card>
       )}
 
@@ -183,11 +189,30 @@ export default function Home() {
                     <Txt variant="caption">Vas agregando los ejercicios sobre la marcha</Txt>
                   </View>
                 </Row>
+                <Divider />
+                <Row onPress={() => setPickingCardio(true)} accessibilityRole="button" accessibilityLabel="Solo cardio">
+                  <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: colors.acero, alignItems: 'center', justifyContent: 'center' }}>
+                    <Icon name="timer" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Txt variant="bodyStrong">Solo cardio</Txt>
+                    <Txt variant="caption">Escoges la máquina y la app cuenta el tiempo</Txt>
+                  </View>
+                </Row>
               </>
             ) : null}
           </View>
         </>
       ) : null}
+      <CardioPicker
+        visible={pickingCardio}
+        onClose={() => setPickingCardio(false)}
+        onPick={async (id) => {
+          await startCardio(db, id);
+          router.push('/entreno');
+        }}
+        onOther={() => router.push({ pathname: '/ejercicios', params: { cardio: '1' } })}
+      />
     </TabScreen>
   );
 }

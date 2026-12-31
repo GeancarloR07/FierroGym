@@ -11,6 +11,8 @@ export type CloudRoutineExercise = {
   progression: 'double' | 'none';
   /** Falta si el servidor todavía no tiene la migración 0005. */
   warmup?: string | null;
+  /** Falta si el servidor todavía no tiene la migración 0006. */
+  cardio_min?: number | null;
 };
 
 export type CloudRoutine = {
@@ -25,7 +27,9 @@ export type CloudRoutine = {
 
 export type MemberDetail = {
   profile: { user_id: string; name: string; unit: 'kg' | 'lb'; experience: string; weekly_goal: number } | null;
-  workouts: { id: string; name: string; started_at: string; finished_at: string; sets: number; volume_kg: number }[];
+  workouts: { id: string; name: string; started_at: string; finished_at: string; sets: number; volume_kg: number; cardio_s?: number }[];
+  /** Minutos por semana, de la más vieja a la actual. `week` es el lunes (AAAA-MM-DD). */
+  cardio?: { week: string; minutes: number }[];
   exercises: { exercise_id: string; sessions: number; best: number; last_at: string; trend: number[]; stalled: boolean; records: number }[];
   measurements: ({ id: string; measured_at: string; weight_kg: number | null } & Record<string, number | string | null>)[];
   routines: CloudRoutine[];

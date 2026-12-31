@@ -77,3 +77,14 @@ La regla de esta etapa: **una pregunta por pantalla, un solo botón naranja, y l
 | — | Palabras | Sin siglas: "Tu fuerza" (antes 1RM), "¿Cuántas más te salían?" (antes RIR), "Peso total" (antes volumen), "Peso extra" (antes lastre), "Descendente" (antes drop) | toda la app |
 
 En el computador, el menú va a la izquierda y el contenido no pasa de 680 px (`(tabs)/_layout.web.tsx`, `theme/index.ts` → `column`).
+
+## Fase 5.2: cardio
+
+| Ley | Dónde |
+|---|---|
+| **Navaja de Ockham** | El cardio es un cronómetro y ya. No se pide velocidad, inclinación, calorías ni pulso. |
+| **Fitts** | El tiempo ocupa la mitad de la pantalla y `Iniciar`/`Pausar` queda abajo, en el mismo sitio de `Completar serie`. |
+| **Hick** | Al agregar cardio salen las 8 máquinas de siempre; el resto está en "Otro cardio". |
+| **Tolerancia a errores (Postel)** | ¿Se te olvidó iniciarlo? Tocas el tiempo y pones los minutos. Si terminas el entreno sin tocar "Terminar", el tiempo cuenta igual. |
+| **Gradiente de meta** | "12:30 de 20:00" con barra. Al llegar avisa, pero el cronómetro sigue: parar lo decides tú. |
+| **Reconocer en vez de recordar** | "La vez pasada: 18 min". Si pasas a otro ejercicio, el tiempo sigue a la vista arriba. |

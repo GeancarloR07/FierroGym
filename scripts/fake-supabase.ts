@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 
+import { DEMO_PASSWORD, DEMO_USERS, seedDemo } from './demo-data';
 import { TestServer } from './pg-server';
 
 const PORT = Number(process.env.PORT ?? 54321);
@@ -40,6 +41,14 @@ async function main() {
     updated_at: u.created_at,
   });
   const byId = (id: string) => [...users.values()].find((u) => u.id === id);
+
+  const demo = {} as Record<keyof typeof DEMO_USERS, string>;
+  for (const [key, u] of Object.entries(DEMO_USERS)) {
+    const id = await pg.signUp(u.email, u.name);
+    demo[key as keyof typeof DEMO_USERS] = id;
+    users.set(u.email, { id, email: u.email, password: DEMO_PASSWORD, name: u.name, created_at: new Date().toISOString() });
+  }
+  const gym = await seedDemo(pg, demo);
 
   const server = http.createServer(async (req, res) => {
     const cors = {
@@ -176,7 +185,12 @@ async function main() {
       return send(500, { message: (e as Error).message });
     }
   });
-  server.listen(PORT, '127.0.0.1', () => console.log(`Supabase de prueba en http://127.0.0.1:${PORT}`));
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log(`Supabase de prueba en http://127.0.0.1:${PORT}`);
+    console.log(`Gimnasio de prueba (contraseña de todos: ${DEMO_PASSWORD}):`);
+    for (const [role, u] of Object.entries(DEMO_USERS)) console.log(`  ${role.padEnd(11)} ${u.email}`);
+    console.log(`  código de miembros ${gym.member_code} · código de entrenadores ${gym.trainer_code}`);
+  });
 }
 
 main();
