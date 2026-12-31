@@ -44,7 +44,7 @@ export default function RutinaMiembro() {
   const profile = detail?.profile;
   const unit = profile?.unit ?? 'kg';
   const experience = (profile?.experience ?? 'principiante') as Experience;
-  const first = (profile?.name ?? 'el miembro').split(' ')[0];
+  const first = profile?.name?.split(' ')[0] ?? 'esta persona';
 
   const source = detail?.routines.find((r) => r.id === (routine ?? copy));
   const [name, setName] = useState(source ? (copy ? `${source.name} (ajustada)` : source.name) : '');

@@ -35,7 +35,7 @@ export type PhotoMode = 'off' | 'optional' | 'required';
 
 /** Lo que decide el entrenador. `active` lo calcula el servidor; sin señal se mira la fecha. */
 export type Access = { active: boolean; until?: string | null; photo_mode?: PhotoMode; photo_slots?: Slot[] };
-export type StaffAccess = Access & { enabled?: boolean; note?: string | null };
+export type StaffAccess = Access & { enabled?: boolean; note?: string | null; updated_at?: string };
 
 export type Intake = {
   height_cm: number | null;
@@ -137,6 +137,39 @@ export function compliance(points: number | null, meals: number, days: number): 
   return Math.min(100, Math.round((points / (meals * days)) * 100));
 }
 
+export type WeightTrend = { from: number; to: number; delta: number; days: number };
+/** Cómo se ha movido el peso en el último mes. Promedia los primeros y los últimos días: un peso suelto engaña. */
+export function weightTrend(weights: { at: string; kg: number }[], today: string = bogotaDay()): WeightTrend | null {
+  const from = addDays(today, -30);
+  const w = weights.map((x) => ({ day: bogotaDay(Date.parse(x.at)), kg: x.kg })).filter((x) => x.day >= from).sort((a, b) => a.day.localeCompare(b.day));
+  if (w.length < 2) return null;
+  const first = w[0].day;
+  const last = w[w.length - 1].day;
+  const days = diffDays(first, last);
+  if (days < 14 || diffDays(last, today) > 10) return null;
+  const mean = (l: typeof w) => l.reduce((s, x) => s + x.kg, 0) / l.length;
+  const a = mean(w.filter((x) => diffDays(first, x.day) <= 3));
+  const b = mean(w.filter((x) => diffDays(x.day, last) <= 3));
+  return { from: a, to: b, delta: b - a, days };
+}
+
+/**
+ * "No cuadra": marca casi todo cumplido tres semanas y el peso dice otra cosa. La báscula es lo más difícil de engañar.
+ * Tampoco acusa: puede ser que las porciones o las metas estén mal puestas.
+ */
+export function mismatch(o: Pick<NutritionOverview, 'goal' | 'meals' | 'days21' | 'points21' | 'weights'>, today: string = bogotaDay()): string | null {
+  const pct = compliance(o.points21, o.meals, o.days21);
+  if (pct == null || o.days21 < 21 || pct < 85) return null;
+  const t = weightTrend(o.weights, today);
+  if (!t) return null;
+  const perWeek = t.delta / (t.days / 7);
+  const weeks = `hace ${Math.round(t.days / 7)} semanas`;
+  if (o.goal === 'bajar' && perWeek > -0.1) return perWeek > 0.1 ? `el peso sube ${weeks}` : `el peso no baja ${weeks}`;
+  if (o.goal === 'subir' && perWeek < 0.05) return perWeek < -0.1 ? `el peso baja ${weeks}` : `el peso no sube ${weeks}`;
+  if (o.goal === 'mantener' && Math.abs(perWeek) > 0.3) return `el peso ${perWeek > 0 ? 'sube' : 'baja'} ${weeks}`;
+  return null;
+}
+
 /** Lo que el entrenador debería saber hoy, lo más urgente primero. */
 export function nutritionAlerts(o: NutritionOverview, today: string = bogotaDay()): { label: string; tone: 'brasa' | 'muted' }[] {
   const out: { label: string; tone: 'brasa' | 'muted' }[] = [];
@@ -146,6 +179,8 @@ export function nutritionAlerts(o: NutritionOverview, today: string = bogotaDay(
   if (!o.consent) out.push({ label: 'Faltan sus datos de alimentación', tone: 'muted' });
   else if (!o.has_plan) out.push({ label: 'Falta su plan de alimentación', tone: 'brasa' });
   const pct = compliance(o.points7, o.meals, o.days7);
+  const odd = mismatch(o, today);
+  if (odd) out.push({ label: `Cumple casi todo, pero ${odd}`, tone: 'brasa' });
   if (pct != null && o.days7 >= 3 && pct < 60) out.push({ label: `Cumplió ${pct} % de las comidas`, tone: 'brasa' });
   return out;
 }

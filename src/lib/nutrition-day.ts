@@ -1,5 +1,8 @@
 // El día a día de la alimentación: lo que registra la persona. Reglas puras, con pruebas en scripts/test-logic.ts.
-import { addDays, measureText, mondayOf, slotName, sortMeals, totalsOf, type Food, type Goals, type Lookup, type NutritionPlan, type PlanFood, type PlanMeal, type Slot, type Totals } from './nutrition';
+import {
+  addDays, bogotaDay, compliance, dayText, diffDays, measureText, mondayOf, slotName, sortMeals, timeText, totalsOf, type Access, type Food, type Goals, type Lookup, type NutritionPlan, type PhotoMode, type PlanFood, type PlanMeal, type Slot,
+  type Totals,
+} from './nutrition';
 
 /** ok = la cumplió · swap = la cambió · skip = no comió. */
 export type LogStatus = 'ok' | 'swap' | 'skip';
@@ -103,6 +106,14 @@ export function newFoods(meal: PlanMeal | undefined, log: Pick<MealLog, 'foods'>
   return extra.length ? extra : log.foods;
 }
 
+const LETTERS = ['A', 'B', 'C'];
+/** En una frase, qué pasó con esa comida. `you`: se lo dice a la misma persona. */
+export function logText(meal: PlanMeal | undefined, l: Pick<MealLog, 'status' | 'option' | 'foods'>, nameOf: (id: string) => string | undefined, you: boolean): string {
+  if (l.status === 'skip') return you ? 'No comiste' : 'No comió';
+  if (l.status === 'ok' || l.option != null) return `${you ? 'Cumplida' : 'Cumplió'}${l.option != null && (meal?.options.length ?? 0) > 1 ? ` · opción ${LETTERS[l.option] ?? ''}` : ''}`;
+  return `${you ? 'Cambiaste' : 'Cambió'}: ${newFoods(meal, l).map((f) => nameOf(f.id)).filter(Boolean).join(', ') || 'otra cosa'}`;
+}
+
 // ───────── Lista de mercado ─────────
 
 // En el plan los alimentos van ya cocinados; en la tienda se compran crudos o secos.
@@ -196,3 +207,100 @@ export function mealReminders(plan: Pick<NutritionPlan, 'meals'>, logs: Pick<Mea
   return out.sort((a, b) => a.at - b.at).slice(0, 40); // iOS guarda máximo 64 en total
 }
 
+// ───────── Cómo le fue en la semana ─────────
+
+export const FEELINGS = ['Muy difícil', 'Difícil', 'Normal', 'Bien', 'Muy bien'] as const;
+/** La semana por la que se pregunta: el domingo (o hasta el martes, si se le pasó). Null = hoy no se pregunta. */
+export function checkinWeek(today: string, planSince: string): string | null {
+  const dow = new Date(`${today}T00:00:00Z`).getUTCDay();
+  if (dow > 2) return null;
+  const week = mondayOf(addDays(today, -2));
+  return planSince <= addDays(week, 4) ? week : null; // con menos de tres días de plan no hay mucho que contar
+}
+
+// ───────── Fotos ─────────
+
+/** ¿Qué se le ofrece en esta comida? La foto es del momento: solo hoy. */
+export function photoFor(access: Pick<Access, 'photo_mode' | 'photo_slots'>, slot: Slot, isToday: boolean): PhotoMode {
+  if (!isToday || !access.photo_mode || access.photo_mode === 'off') return 'off';
+  if (access.photo_mode === 'required') return (access.photo_slots ?? []).includes(slot) ? 'required' : 'optional';
+  return 'optional';
+}
+
+const clock = (at: string) => {
+  const m = bogotaMinutes(Date.parse(at));
+  return timeText(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+};
+/** "Tomada a las 12:40 p. m." y, si tardó en llegar, cuándo llegó. La hora de llegada la pone el servidor. */
+export function photoTimes(takenAt: string | null, receivedAt: string | null): string {
+  if (!takenAt) return '';
+  const day = bogotaDay(Date.parse(takenAt));
+  let text = `Tomada a las ${clock(takenAt)}`;
+  if (receivedAt && Date.parse(receivedAt) - Date.parse(takenAt) > 3 * 3600_000) {
+    const got = bogotaDay(Date.parse(receivedAt));
+    text += ` · llegó ${got === day ? 'a las' : `el ${dayText(got, day)} a las`} ${clock(receivedAt)}`;
+  }
+  return text;
+}
+
+// ───────── Lo que ve el entrenador ─────────
+
+type RemoteLog = Omit<MealLog, 'foods' | 'slot'> & { slot: string; foods: string | null };
+export function readLogs<T extends RemoteLog>(rows: T[] | undefined): (Omit<T, 'foods' | 'slot'> & { slot: Slot; foods: PlanFood[] })[] {
+  return (rows ?? []).map((r) => {
+    let foods: PlanFood[] = [];
+    try {
+      const x = JSON.parse(r.foods ?? '[]');
+      if (Array.isArray(x)) foods = x;
+    } catch {
+      // una fila rara no daña la pantalla
+    }
+    return { ...r, slot: r.slot as Slot, foods };
+  });
+}
+
+export type FollowUp = { pct7: number | null; pct28: number | null; water: number | null; supplements: number | null; days21: number; points21: number; start: string; days: number };
+/** Cumplimiento de los últimos 7 y 28 días completos (hoy no cuenta: todavía le faltan comidas). */
+export function followUp(plan: Pick<NutritionPlan, 'meals' | 'supplements' | 'created_at'>, since: string, logs: MealLog[], days: { date: string; water_ml: number | null; supplements: string | null }[], today: string): FollowUp {
+  const created = bogotaDay(Date.parse(plan.created_at));
+  const start = since > created ? since : created;
+  const total = Math.max(0, diffDays(start, today));
+  const points = (n: number) => {
+    const from = addDays(today, -Math.min(n, total));
+    return logs.filter((l) => l.date >= from && l.date < today).reduce((s, l) => s + pointsOf(l), 0);
+  };
+  const pct = (n: number) => compliance(points(n), plan.meals.length, Math.min(n, total));
+  const week = days.filter((d) => d.date >= addDays(today, -Math.min(7, total)) && d.date < today);
+  const n7 = Math.min(7, total);
+  const taken = week.reduce((s, d) => s + readList(d.supplements).filter((id) => plan.supplements.some((x) => x.id === id)).length, 0);
+  return {
+    pct7: pct(7), pct28: pct(28), days21: Math.min(21, total), points21: points(21), start, days: total,
+    water: n7 ? Math.round(week.reduce((s, d) => s + (d.water_ml ?? 0), 0) / n7) : null,
+    supplements: n7 && plan.supplements.length ? Math.min(100, Math.round((taken / (n7 * plan.supplements.length)) * 100)) : null,
+  };
+}
+
+export type CoachDay<L extends MealLog = MealLog> = { date: string; kept: number; total: number; rows: { slot: Slot; meal: PlanMeal | undefined; log: L | null }[] };
+/** Día por día, de hoy hacia atrás. Lo que no registró también se ve, menos lo de hoy que todavía no toca. */
+export function coachDays<L extends MealLog>(meals: PlanMeal[], logs: L[], start: string, today: string, n: number): CoachDay<L>[] {
+  const out: CoachDay<L>[] = [];
+  for (let i = 0; i < n; i++) {
+    const date = addDays(today, -i);
+    if (date < start) break;
+    const mine = logs.filter((l) => l.date === date);
+    const rows: CoachDay<L>['rows'] = sortMeals(meals).map((meal) => ({ slot: meal.slot, meal, log: mine.find((l) => l.slot === meal.slot) ?? null }));
+    // Comidas que ya no están en el plan, pero ese día sí.
+    for (const l of mine) if (!meals.some((m) => m.slot === l.slot)) rows.push({ slot: l.slot, meal: undefined, log: l });
+    out.push({ date, kept: mine.filter((l) => l.status !== 'skip').length, total: rows.length, rows: date === today ? rows.filter((r) => r.log) : rows });
+  }
+  return out;
+}
+
+const readList = (s: string | null): string[] => {
+  try {
+    const x = JSON.parse(s ?? '[]');
+    return Array.isArray(x) ? x : [];
+  } catch {
+    return [];
+  }
+};

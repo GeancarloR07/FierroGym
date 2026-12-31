@@ -42,7 +42,7 @@ export default function PlanEditor() {
         const i = n.intake;
         const body: BodyData = { kg: n.weights?.at(-1)?.kg ?? null, cm: i?.height_cm ?? null, age: ageOf(i?.birth_year), sex: i?.sex ?? null, activity: i?.activity ?? null };
         await openDraft(db, {
-          key, member, first: (cachedMember(member)?.profile?.name ?? 'el miembro').split(' ')[0], body, isNew: !n.plan,
+          key, member, first: cachedMember(member)?.profile?.name?.split(' ')[0] ?? 'esta persona', body, isNew: !n.plan,
           draft: n.plan ? draftFrom(n.plan) : newDraft(body, i?.goal ?? 'mantener'),
           allergies: i?.allergies ?? null,
           avoid: [i?.intolerances && `Le cae mal: ${i.intolerances}`, i?.preferences && `Prefiere: ${i.preferences}`].filter(Boolean).join('. ') || null,

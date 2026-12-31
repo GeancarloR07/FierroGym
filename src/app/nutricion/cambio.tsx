@@ -10,8 +10,8 @@ import { Button, IconButton, Txt } from '@/components/ui';
 import { getFood } from '@/data/foods';
 import { listLogs, logMeal } from '@/db/nutrition';
 import { useCatalogVersion } from '@/gym/version';
-import { defaultPortion, slotName, thousands, totalsOf, type NutritionPlan, type PlanFood, type Slot } from '@/lib/nutrition';
-import { matchOption, snapshot, type MealLog } from '@/lib/nutrition-day';
+import { bogotaDay, defaultPortion, slotName, thousands, totalsOf, type NutritionPlan, type PlanFood, type Slot } from '@/lib/nutrition';
+import { matchOption, photoFor, snapshot, type MealLog } from '@/lib/nutrition-day';
 import { refreshMealReminders } from '@/nutrition/reminders';
 import { useNutrition } from '@/nutrition/state';
 import { useLoad } from '@/state/settings';
@@ -23,13 +23,15 @@ type Params = { date: string; slot: Slot; option?: string };
 export default function CambioComida() {
   const { date, slot, option } = useLocalSearchParams<Params>();
   const db = useSQLiteContext();
-  const { plan } = useNutrition();
+  const { plan, access } = useNutrition();
   const { data } = useLoad(async () => ({ log: (await listLogs(db, date, date)).find((l) => l.slot === slot) ?? null }), [db, date, slot]);
   if (!data || !plan) return null;
-  return <Form plan={plan} log={data.log} date={date} slot={slot} option={Number(option) || 0} />;
+  // Si el entrenador pide foto de esta comida, se ofrece al terminar (también de lo que cambió).
+  const photo = photoFor(access, slot, date === bogotaDay()) === 'required' && !data.log?.photo_path;
+  return <Form plan={plan} log={data.log} date={date} slot={slot} option={Number(option) || 0} photo={photo} />;
 }
 
-function Form({ plan, log, date, slot, option }: { plan: NutritionPlan; log: MealLog | null; date: string; slot: Slot; option: number }) {
+function Form({ plan, log, date, slot, option, photo }: { plan: NutritionPlan; log: MealLog | null; date: string; slot: Slot; option: number; photo: boolean }) {
   const db = useSQLiteContext();
   const v = useCatalogVersion();
   const meal = plan.meals.find((m) => m.slot === slot);
@@ -63,6 +65,7 @@ function Form({ plan, log, date, slot, option }: { plan: NutritionPlan; log: Mea
     await logMeal(db, { date, slot, status: same != null ? 'ok' : 'swap', option: same, ...snap });
     refreshMealReminders(db);
     router.back();
+    if (photo) setTimeout(() => router.push({ pathname: '/nutricion/foto', params: { date, slot, attach: '1' } }), 400); // cuando esta ya se cerró
   }
 
   return (
@@ -81,7 +84,7 @@ function Form({ plan, log, date, slot, option }: { plan: NutritionPlan; log: Mea
           {thousands(t.kcal)} calorías y {thousands(t.protein)} g de proteína.{' '}
           <Txt style={{ color: colors.inkMuted }}>Tu plan: {thousands(p.kcal)} y {thousands(p.protein)} g.</Txt>
         </Txt>
-        <Button title="Guardar" variant="primary" disabled={!foods.length} loading={saving} onPress={save} />
+        <Button title={photo ? 'Guardar y tomar foto' : 'Guardar'} variant="primary" disabled={!foods.length} loading={saving} onPress={save} />
       </BottomBar>
     </View>
   );

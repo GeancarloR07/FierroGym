@@ -5,7 +5,8 @@
 App de gimnasio en **React Native + Expo SDK 58** (expo-router, React Compiler activado). Registra series en pocos toques, funciona **sin señal** y se sincroniza con **Supabase**. Tiene modo gimnasio: dueño, entrenadores y miembros.
 
 - Todo lo que ve el usuario va **en español de Colombia**: sencillo y cercano, sin tecnicismos ("Completar serie", no "Submit").
-- El trabajo pendiente está en **`docs/fase5-spec.md`**. Haz **una fase a la vez** y en orden.
+- La fase 5 (`docs/fase5-spec.md`) ya está escrita. Lo que sigue es **probar**: `docs/pruebas.md` dice cómo, qué falta y en qué orden. Empieza por ahí.
+- Lo nuevo se hace **una fase a la vez**, cada una en su rama.
 
 ## Comandos
 
@@ -40,11 +41,13 @@ CI=1 npx expo start       # unos segundos, para regenerar las rutas tipadas tras
 | `src/lib/nutrition.ts`, `src/nutrition/`, `src/db/nutrition.ts` | Alimentación: reglas puras, lo que decide el entrenador (acceso y plan: se bajan completos, **nunca** se escriben desde el celular del miembro) y lo que registra la persona. Todas las fechas, en hora de Bogotá (`bogotaDay`). |
 | `src/data/foods.json`, `foods.ts` | Alimentos por 100 g y sus medidas caseras (USDA, dominio público; `fdc` = su número allá), más los propios del gimnasio (`gym_foods`). Un `id` que ya se usó **no se cambia ni se borra**: los planes viejos lo nombran. |
 | `src/lib/nutrition-day.ts`, `src/components/food-day.tsx` | El día de comidas del miembro (pestaña Nutrición): puntos, racha, semana, mercado y avisos. Los puntos de una comida se calculan igual en `gym_nutrition_overview`: si cambias uno, cambia el otro. |
+| `src/sync/meal-photos.ts`, `src/nutrition/photo.ts`, `src/app/nutricion/foto.tsx` | Fotos de las comidas: quedan en `comidas/<fecha>/` del celular, suben al bucket `nutricion` y se borran a los 30 días. `meal-photos.ts` no importa nada de Expo, para poder probarlo. Nada que ver con las fotos de progreso (`sync/photos.ts`), que son solo de la persona. |
+| `src/components/nutrition-follow.tsx` | Lo que ve el entrenador: cumplimiento, peso, día por día y check-ins. La alerta "no cuadra" es `mismatch` en `lib/nutrition.ts` y se usa también en Equipo. |
 | `src/app/plan/`, `src/nutrition/draft.ts` | Editor del plan. Lo que se arma vive en `draft.ts` (fuera de React, guardado en el celular) y solo se manda con el botón naranja. |
 | `src/theme/` | Colores y tipografía (paleta Noche, Big Shoulders Display + Barlow). Nada de colores sueltos en las pantallas. |
 | `supabase/migrations/` | SQL del servidor. **Ya aplicadas en la nube: 0001–0005. Nunca las edites.** `0006` en adelante están escritas y probadas, pero falta aplicarlas (ver `docs/pruebas.md`). |
 | `scripts/` | Pruebas (`test-*.ts`), PGlite (`pg-server.ts`), Supabase falso con un gimnasio de prueba ya armado (`demo-data.ts`). |
-| `docs/` | `seguridad.md` (15 ataques), `leyes-ux.md` (15 leyes), `fase5-spec.md`. |
+| `docs/` | `pruebas.md` (cómo probar y qué falta), `seguridad.md` (15 ataques), `leyes-ux.md` (15 leyes), `fase5-spec.md`. |
 
 ## Reglas de seguridad (no negociables)
 

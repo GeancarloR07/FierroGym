@@ -8,6 +8,7 @@ import { AppState, Platform } from 'react-native';
 import { CLOUD_ENABLED, SUPABASE_KEY, SUPABASE_URL } from './config';
 import { sessionStorage } from './secure-storage';
 import type { PullResult, PushPayload, Transport } from './engine';
+import type { MealFiles } from './meal-photos';
 import type { FileTransport } from './photos';
 
 let client: SupabaseClient | null = null;
@@ -88,3 +89,34 @@ export const supabaseFiles: FileTransport = {
     if (error) throw error;
   },
 };
+
+/** Fotos de comidas: bucket "nutricion". Cada archivo se sube una sola vez, nunca se reemplaza. */
+export const supabaseMealFiles: MealFiles = {
+  async upload(path, uri) {
+    const bytes = Platform.OS === 'web' ? await (await fetch(uri)).arrayBuffer() : await new File(uri).arrayBuffer();
+    const { error } = await supabase()!.storage.from('nutricion').upload(path, bytes, { contentType: 'image/jpeg', upsert: false });
+    if (error && !/already exists|duplicate/i.test(error.message)) throw error;
+  },
+  async remove(path) {
+    const { error } = await supabase()!.storage.from('nutricion').remove([path]);
+    if (error) throw error;
+  },
+};
+
+/** Al borrar la cuenta: todas las fotos de comidas de la persona, estén o no en este celular. */
+export async function removeMealFolder(userId: string) {
+  const box = supabase()!.storage.from('nutricion');
+  const { data: days, error } = await box.list(userId, { limit: 1000 });
+  if (error) {
+    if (/not found/i.test(error.message)) return; // la nube todavía no tiene la migración 0010
+    throw error;
+  }
+  for (const d of days ?? []) {
+    const { data: files, error: e } = await box.list(`${userId}/${d.name}`, { limit: 1000 });
+    if (e) throw e;
+    if (files?.length) {
+      const { error: e2 } = await box.remove(files.map((f) => `${userId}/${d.name}/${f.name}`));
+      if (e2) throw e2;
+    }
+  }
+}

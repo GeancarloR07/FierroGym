@@ -119,4 +119,10 @@ En el computador, el menú va a la izquierda y el contenido no pasa de 680 px (`
 | **Pico y final** | Al cerrar el día aparece "¡Día cumplido!". Si no fue bueno, dice que anotarlo también cuenta: nunca regaña. |
 | **Zeigarnik** | Los avisos por comida son opcionales y no llegan si ya se registró. Si la persona deja de abrir la app, a los 5 días se callan solos. |
 | **Reconocer en vez de recordar** | La lista de mercado sale sola del plan, en las cantidades en que se compra (crudo o seco), y se tacha sin señal. |
+| **Fitts / Ockham** | Tomar la foto ya marca la comida como cumplida: un paso, no dos. Si el entrenador la pide, el botón naranja es la cámara; si no, la cámara queda al lado de "Cumplí" (`app/nutricion/foto.tsx`). |
+| **Tolerancia a errores (Postel)** | Si pidieron foto y no puede, "Cumplí, pero sin foto" siempre está. El entrenador ve "Sin foto", sin regaños para nadie. |
+| **Efecto por defecto** | Al pedir fotos ya vienen marcados almuerzo y cena: pedirlas todas cansa (`components/photo-mode-sheet.tsx`). |
+| **Parkinson** | "¿Cómo te fue esta semana?" aparece solo de domingo a martes y toma 20 segundos: una respuesta, el peso y, si quiere, un comentario (`app/nutricion/semana.tsx`). |
+| **Posición serial** | La ficha de alimentación abre con la respuesta que busca el entrenador ("93 %, va muy bien"). El plan, el peso y el día por día van debajo; renovar el acceso es un renglón, salvo que falte una semana o menos (`components/nutrition-follow.tsx`). |
+| **Von Restorff** | "Cumple casi todo, pero el peso no baja hace 4 semanas" sale resaltado. Propone revisar porciones o metas; no acusa. |
 | **Control y deshacer** | Lo que el entrenador va armando queda guardado en su celular: si entra una llamada, sigue donde iba, y puede descartarlo. |
