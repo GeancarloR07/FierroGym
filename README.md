@@ -231,3 +231,5 @@ npm run typecheck
 ## Imágenes de los ejercicios
 
 Las miniaturas y los GIF vienen de [hasaneyldrm/exercises-dataset](https://github.com/hasaneyldrm/exercises-dataset) y son **© Gym visual — gymvisual.com**. Sirven solo para pruebas personales. Antes de venderle la app a un gimnasio hay que reemplazarlos por videos propios o por una licencia. Para regenerar los datos, ejecuta `python3 scripts/build_exercises.py <carpeta-del-dataset> .`
+
+Los alimentos (`src/data/foods.json`) salen de **USDA FoodData Central** ([fdc.nal.usda.gov](https://fdc.nal.usda.gov)), que es de dominio público (CC0): se pueden usar y vender sin permiso. Los nombres en español, los grupos y las medidas caseras son nuestros.

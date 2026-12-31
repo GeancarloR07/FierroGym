@@ -237,6 +237,52 @@ async function main() {
     assert.deepEqual([nutrition.getNutrition().active, nutrition.getNutrition().plan?.kcal, nutrition.getNutrition().plan?.meals[0].options[0].foods[0].u], [true, 1800, 'taza']);
   });
 
+  await test('Alimentos propios del gimnasio: llegan al celular, quedan sin señal y se van al salir', async () => {
+    const foods = require('../src/data/foods') as typeof import('../src/data/foods');
+    const catalog = require('../src/gym/catalog') as typeof import('../src/gym/catalog');
+    const nuevo = await phone();
+    const pull = () => catalog.syncCatalog(nuevo, (since) => server.rpc(ana, 'gym_catalog', { p_since: since }));
+    const id = await server.rpc<string>(coach, 'gym_save_food', { p_food_id: null, p_patch: { name: 'Arepa de la casa', grp: 'Panes y arepas', kcal: 210, protein: 5, carbs: 42, fat: 2, measure: 'arepa', measure_g: 90 } });
+    assert.equal(await pull(), true);
+    foods.setGymFoods([]);
+    await catalog.loadCatalog(nuevo); // abre la app sin señal
+    assert.deepEqual([foods.getFood(id)?.name, foods.getFood(id)?.measures], ['Arepa de la casa', [{ u: 'arepa', g: 90 }]]);
+    await server.rpc(coach, 'gym_save_food', { p_food_id: id, p_patch: { hidden: true } });
+    await pull();
+    assert.ok(!foods.searchFoods('arepa de la casa', null).some((f) => f.id === id));
+    await catalog.syncCatalog(nuevo, async () => null); // salió del gimnasio
+    assert.equal(foods.getFood(id), undefined);
+  });
+
+  await test('Plan del entrenador: lo que se está armando no se pierde, y al enviarlo llega completo', async () => {
+    const draft = require('../src/nutrition/draft') as typeof import('../src/nutrition/draft');
+    const { draftFrom, newDraft, readyDraft } = require('../src/lib/nutrition') as typeof import('../src/lib/nutrition');
+    const cel = await phone();
+    const open = (d = newDraft(null, 'bajar')) => draft.openDraft(cel, { key: ana, member: ana, first: 'Ana', body: null, allergies: null, avoid: null, isNew: true, draft: d });
+    const saved = async () => (await cel.getFirstAsync<{ value: string }>('SELECT value FROM settings WHERE key = ?', `sync_plan_draft:${ana}`))?.value;
+    const now = () => draft.getDraft()!;
+    await open();
+    assert.deepEqual([now().restored, draft.isDirty(now())], [false, false]);
+    draft.updateMeal('almuerzo', (m) => ({ ...m, options: [{ foods: [{ id: 'arroz-blanco', g: 158, q: 1, u: 'taza' }] }] }));
+    draft.updateDraft({ notes: 'Come despacio' });
+    await new Promise((r) => setTimeout(r, 400));
+    draft.clearDraft(); // se cerró la app
+    await open();
+    assert.deepEqual([now().restored, now().draft.notes, now().draft.meals.find((m) => m.slot === 'almuerzo')!.options[0].foods.length], [true, 'Come despacio', 1]);
+    await server.rpc(coach, 'trainer_save_nutrition_plan', { p_member: ana, p_plan: readyDraft(now().draft) });
+    await draft.closeDraft(cel);
+    assert.equal(await saved(), undefined);
+    await nutrition.syncNutrition(A, fetchFood);
+    const got = nutrition.getNutrition().plan!;
+    assert.deepEqual([got.meals.map((m) => m.slot), got.notes, got.name, got.water_ml], [['almuerzo'], 'Come despacio', 'Bajar grasa · 2.000', 2500]);
+    await open(draftFrom(got));
+    assert.equal(draft.isDirty(now()), false);
+    draft.updateDraft({ notes: 'otra cosa' });
+    await draft.resetDraft(cel);
+    assert.deepEqual([now().draft.notes, await saved()], ['Come despacio', undefined]);
+    draft.clearDraft();
+  });
+
   await test('Alimentación: los datos iniciales y la autorización llegan a un celular nuevo; quitarla le cierra la puerta al entrenador', async () => {
     type Seen = { consent: boolean; intake?: { allergies: string } };
     const seen = () => server.rpc<Seen>(coach, 'member_nutrition', { p_member: ana });

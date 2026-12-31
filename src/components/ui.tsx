@@ -316,7 +316,7 @@ export function SwitchRow({ title, detail, value, onChange }: { title: string; d
         <Txt variant="bodyStrong">{title}</Txt>
         {detail ? <Txt variant="caption">{detail}</Txt> : null}
       </View>
-      <Switch value={value} onValueChange={onChange} trackColor={{ true: colors.brasa, false: colors.acero }} accessibilityLabel={title} />
+      <Switch value={value} onValueChange={onChange} trackColor={{ true: colors.brasa, false: colors.acero }} accessibilityLabel={title} {...(Platform.OS === 'web' ? { activeThumbColor: colors.ink } : null)} />
     </Row>
   );
 }
