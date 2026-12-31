@@ -1,12 +1,15 @@
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 
+import { FoodDay } from '@/components/food-day';
 import { TabScreen } from '@/components/screen';
-import { Button, Card, Empty, LinkRow, Txt } from '@/components/ui';
+import { Button, Card, Divider, Empty, LinkRow, SectionLabel, SwitchRow, Txt } from '@/components/ui';
 import { getIntake } from '@/db/nutrition';
-import { thousands } from '@/lib/nutrition';
+import { notify } from '@/lib/ask';
+import { mealRemindersOn, setMealReminders } from '@/nutrition/reminders';
 import { useNutrition } from '@/nutrition/state';
+import { askNotificationPermission } from '@/state/rest-timer';
 import { useLoad } from '@/state/settings';
 import { colors, radius, spacing } from '@/theme';
 
@@ -14,7 +17,7 @@ import { colors, radius, spacing } from '@/theme';
 export default function Nutricion() {
   const db = useSQLiteContext();
   const { active, plan } = useNutrition();
-  const { data } = useLoad(async () => ({ intake: await getIntake(db) }), [db]);
+  const { data, reload } = useLoad(async () => ({ intake: await getIntake(db), reminders: await mealRemindersOn(db) }), [db]);
 
   if (!active) {
     return (
@@ -37,21 +40,44 @@ export default function Nutricion() {
     );
   }
 
-  return (
-    <TabScreen title="Nutrición">
-      {plan ? (
-        <View style={{ marginHorizontal: spacing[4], marginBottom: spacing[3], backgroundColor: colors.yunque, borderRadius: radius.lg, overflow: 'hidden' }}>
-          <LinkRow icon="food" title="Mi plan" detail={`${thousands(plan.kcal)} calorías · ${plan.protein_g} g de proteína`} onPress={() => router.push('/nutricion/plan')} />
-        </View>
-      ) : (
+  async function remind(on: boolean) {
+    if (on && !(await askNotificationPermission())) {
+      notify('Las notificaciones están apagadas', 'Préndelas para Fierro en los ajustes del celular y vuelve a intentarlo.');
+      return;
+    }
+    await setMealReminders(db, on);
+    await reload();
+  }
+
+  const mine = <LinkRow icon="person" title="Mis datos" detail="Estatura, objetivo, alergias y horarios" onPress={() => router.push('/nutricion/datos')} />;
+  if (!plan) {
+    return (
+      <TabScreen title="Nutrición">
         <Card style={{ marginHorizontal: spacing[4], marginBottom: spacing[3] }}>
           <Txt variant="subtitulo">Tu entrenador está armando tu plan</Txt>
           <Txt style={{ color: colors.inkMuted }}>Ya tiene tus datos. Cuando lo mande, lo ves aquí.</Txt>
         </Card>
-      )}
+        <View style={{ marginHorizontal: spacing[4], backgroundColor: colors.yunque, borderRadius: radius.lg, overflow: 'hidden' }}>{mine}</View>
+      </TabScreen>
+    );
+  }
+
+  return (
+    <FoodDay plan={plan}>
+      <SectionLabel>Tu plan</SectionLabel>
       <View style={{ marginHorizontal: spacing[4], backgroundColor: colors.yunque, borderRadius: radius.lg, overflow: 'hidden' }}>
-        <LinkRow icon="person" title="Mis datos" detail="Estatura, objetivo, alergias y horarios" onPress={() => router.push('/nutricion/datos')} />
+        <LinkRow icon="cart" title="Lista de mercado" detail="Lo que necesitas para 7 días" onPress={() => router.push('/nutricion/mercado')} />
+        <Divider />
+        <LinkRow icon="food" title="Mi plan" detail="Todas las comidas y la nota de tu entrenador" onPress={() => router.push('/nutricion/plan')} />
+        <Divider />
+        {mine}
+        {Platform.OS === 'web' ? null : (
+          <>
+            <Divider />
+            <SwitchRow title="Avisarme a la hora de comer" detail="Un aviso por comida, y ninguno si ya la registraste" value={data.reminders} onChange={remind} />
+          </>
+        )}
       </View>
-    </TabScreen>
+    </FoodDay>
   );
 }

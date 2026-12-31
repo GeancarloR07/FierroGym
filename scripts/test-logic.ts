@@ -6,6 +6,9 @@ import {
   addMonths, allergenWarnings, bogotaDay, bumpPortion, changeGoal, compliance, dayText, dayTotals, defaultPortion, diffDays, fitOf, goalWarnings, inMeasure, isActive, kcalOf, mayBeAllergen, measureText, mondayOf, newDraft,
   nutritionAlerts, portionText, readyDraft, restingKcal, sortMeals, suggestFor, suggestGoals, suggestRest, timeText, unevenOptions, type Food, type NutritionOverview, type PlanMeal,
 } from '../src/lib/nutrition';
+import {
+  bogotaMinutes, currentMeal, dayProgress, foodsJson, goalsFor, marketList, marketText, matchOption, mealReminders, newFoods, pointsOf, proteinStreak, snapshot, weekOf, weightText, type MealLog,
+} from '../src/lib/nutrition-day';
 import { DEMO_PLAN } from './demo-plan';
 import { bucketOf, resolveMedia } from '../src/lib/media';
 import { cardioLine, cardioMinutes, correctWatch, elapsedOf, formatStopwatch, MAX_CARDIO_S, minutesByWeek, sessionLine, shouldRing, startWatch, untilGoal } from '../src/lib/cardio';
@@ -610,6 +613,87 @@ test('Alimentación: el plan nuevo ya viene con metas, y se manda sin lo vacío'
   assert.deepEqual([ready.name, ready.meals.map((m) => [m.slot, m.options.length])], ['Bajar grasa · 2.200', [['desayuno', 1], ['cena', 1]]]);
   assert.deepEqual(sortMeals([{ slot: 'cena', options: [] }, { slot: 'post', time: '21:00', options: [] }, { slot: 'algo', options: [] }]).map((m) => m.slot), ['algo', 'cena', 'post']);
   assert.deepEqual([timeText('07:05'), timeText('00:30'), timeText('12:00'), timeText('19:45')], ['7:05 a. m.', '12:30 a. m.', '12:00 p. m.', '7:45 p. m.']);
+});
+const PLAN_MEALS = DEMO_PLAN.meals as PlanMeal[];
+const meal = (date: string, slot: MealLog['slot'], status: MealLog['status'], extra: Partial<MealLog> = {}): MealLog =>
+  ({ id: `${date}:${slot}`, date, slot, status, option: status === 'ok' ? 0 : null, foods: [], kcal: 500, protein_g: 40, photo_path: null, taken_at: null, note: null, ...extra });
+test('Día de comidas: qué cuenta y cuándo el día está cumplido', () => {
+  assert.deepEqual([pointsOf({ status: 'ok', option: 0 }), pointsOf({ status: 'swap', option: 1 }), pointsOf({ status: 'swap', option: null }), pointsOf({ status: 'skip', option: null })], [1, 1, 0.5, 0]);
+  const d = '2026-12-30';
+  const tres = [meal(d, 'desayuno', 'ok'), meal(d, 'almuerzo', 'ok'), meal(d, 'algo', 'ok')];
+  let p = dayProgress(PLAN_MEALS, tres);
+  assert.deepEqual([p.kept, p.total, p.kcal, p.protein, p.complete, p.good], [3, 4, 1500, 120, false, true], '3 de 4 ya es un buen día');
+  p = dayProgress(PLAN_MEALS, [...tres, meal(d, 'cena', 'skip', { kcal: 900 })]);
+  assert.deepEqual([p.complete, p.good, p.kept, p.kcal], [true, true, 3, 1500], 'lo que no comió no suma');
+  p = dayProgress(PLAN_MEALS, [meal(d, 'desayuno', 'swap'), meal(d, 'almuerzo', 'swap'), meal(d, 'algo', 'ok'), meal(d, 'cena', 'swap')]);
+  assert.deepEqual([p.points, p.good, p.complete], [2.5, false, true]);
+  p = dayProgress(PLAN_MEALS, [meal(d, 'post', 'ok')]);
+  assert.deepEqual([p.logged, p.kcal], [0, 500], 'una comida que ya no está en el plan suma calorías, pero no cumple nada');
+  assert.equal(dayProgress([], []).good, false);
+});
+test('Día de comidas: cuál va abierta según la hora', () => {
+  const at = (h: number, m = 0) => h * 60 + m;
+  const d = '2026-12-30';
+  assert.equal(currentMeal(PLAN_MEALS, [], at(5)), 'desayuno');
+  assert.equal(currentMeal(PLAN_MEALS, [], at(12)), 'almuerzo', 'ya casi es la hora: esa, aunque falte el desayuno');
+  assert.equal(currentMeal(PLAN_MEALS, [meal(d, 'almuerzo', 'ok')], at(13)), 'desayuno', 'después, la que quedó atrás');
+  assert.equal(currentMeal(PLAN_MEALS, [meal(d, 'desayuno', 'ok'), meal(d, 'almuerzo', 'ok')], at(13)), 'algo');
+  assert.equal(currentMeal(PLAN_MEALS, [meal(d, 'desayuno', 'ok')], null), 'almuerzo', 'en un día pasado, en orden');
+  assert.equal(currentMeal(PLAN_MEALS, PLAN_MEALS.map((m) => meal(d, m.slot, 'ok')), at(13)), null);
+  assert.equal(bogotaMinutes(Date.parse('2026-12-31T01:30:00Z')), at(20, 30));
+});
+test('Racha de proteína: hoy suma si ya llegó y no rompe si falta', () => {
+  const hoy = '2026-12-30';
+  assert.equal(proteinStreak({ '2026-12-29': 150, '2026-12-28': 149, '2026-12-26': 200 }, 165, hoy), 2, 'con el 90 % cuenta; el 27 la cortó');
+  assert.equal(proteinStreak({ '2026-12-30': 170, '2026-12-29': 150 }, 165, hoy), 2);
+  assert.equal(proteinStreak({ '2026-12-30': 60 }, 165, hoy), 0);
+  assert.equal(proteinStreak({}, 0, hoy), 0);
+});
+test('Semana de comidas: de lunes a domingo', () => {
+  const full = (d: string) => PLAN_MEALS.map((m) => meal(d, m.slot, 'ok'));
+  const w = weekOf(PLAN_MEALS, [...full('2026-12-28'), meal('2026-12-29', 'cena', 'ok'), ...full('2026-12-27')], '2026-12-30');
+  assert.deepEqual(w.map((d) => d.date.slice(8)), ['28', '29', '30', '31', '01', '02', '03']);
+  assert.deepEqual(w.map((d) => (d.future ? 'x' : d.good ? 'sí' : d.logged ? 'algo' : 'no')), ['sí', 'algo', 'no', 'x', 'x', 'x', 'x']);
+});
+test('Metas del día sin entreno, y lo que se guarda al registrar', () => {
+  const plan = DEMO_PLAN as never as Parameters<typeof goalsFor>[0];
+  assert.deepEqual([goalsFor(plan, true).kcal, goalsFor(plan, false).kcal, goalsFor({ ...plan, rest_day: null }, false).kcal], [2200, 2000, 2200]);
+  const almuerzo = PLAN_MEALS[1];
+  const s = snapshot(almuerzo.options[0].foods, getFood);
+  assert.deepEqual([s.kcal, s.protein_g, s.foods.length], [797, 71, 5]);
+  assert.deepEqual([matchOption(almuerzo, almuerzo.options[1].foods), matchOption(almuerzo, almuerzo.options[0].foods.slice(1)), matchOption(undefined, [])], [1, null, null]);
+  assert.deepEqual(newFoods(almuerzo, { foods: [...almuerzo.options[0].foods.slice(0, 2), { id: 'empanada', g: 90 }] }).map((f) => f.id), ['empanada']);
+  assert.equal(newFoods(almuerzo, { foods: almuerzo.options[0].foods.slice(0, 2) }).length, 2);
+  const muchos = Array.from({ length: 15 }, (_, i) => ({ id: `f-${'x'.repeat(36)}${i}`, g: 100, q: 1.5, u: 'cucharadas de sopa' }));
+  assert.ok(foodsJson(muchos).length <= 950 && JSON.parse(foodsJson(muchos)).length >= 12, 'cabe en lo que acepta el servidor y sigue siendo JSON');
+});
+test('Lista de mercado: cantidades de 7 días, como se compran', () => {
+  const groups = [...new Set(FOODS.map((f) => f.group))];
+  const list = marketList(PLAN_MEALS, getFood, groups, { vary: true });
+  const it = (id: string, l = list) => l.flatMap((g) => g.items).find((i) => i.id === id);
+  assert.deepEqual([it('huevo')?.name, it('huevo')?.amount], ['Huevo', '12 huevos · 600 g'], 'la opción A cae 4 de los 7 días');
+  assert.deepEqual([it('arroz-blanco')?.name, it('arroz-blanco')?.amount], ['Arroz blanco', '250 g en seco'], '4 tazas cocidas salen de unos 230 g secos');
+  assert.equal(it('pechuga')?.amount, '1 kg en crudo');
+  assert.equal(it('leche-deslactosada')?.amount, '750 ml');
+  assert.equal(it('manzana')?.amount.startsWith('7 manzanas'), true);
+  const soloA = marketList(PLAN_MEALS, getFood, groups, { vary: false });
+  assert.equal(it('avena', soloA), undefined);
+  assert.equal(it('huevo', soloA)?.amount, '21 huevos · 1,1 kg');
+  assert.deepEqual(list.map((g) => g.group), groups.filter((g) => list.some((x) => x.group === g)), 'en el orden de siempre');
+  const text = marketText(list, new Set(['huevo']));
+  assert.ok(text.includes('*Frutas*') && !text.includes('Huevo'), 'lo que ya se tachó no va');
+  assert.deepEqual([weightText(42), weightText(230), weightText(980), weightText(1240), weightText(960, true)], ['50 g', '250 g', '1 kg', '1,2 kg', '1 litro']);
+  assert.deepEqual(marketList([], getFood, groups, { vary: true }), []);
+});
+test('Avisos de comidas: solo lo que falta, y nunca después de vencerse', () => {
+  const now = Date.parse('2026-12-30T17:00:00Z'); // mediodía en Colombia
+  const r = mealReminders({ meals: PLAN_MEALS }, [{ date: '2026-12-30', slot: 'almuerzo' }], '2026-12-31', getFood, now, '2026-12-30');
+  assert.deepEqual(r.map((x) => [new Date(x.at).toISOString().slice(5, 16), x.title]), [
+    ['12-30T21:00', 'Hora del algo'], ['12-31T01:00', 'Hora de la cena'],
+    ['12-31T11:15', 'Hora del desayuno'], ['12-31T17:30', 'Hora del almuerzo'], ['12-31T21:00', 'Hora del algo'], ['01-01T01:00', 'Hora de la cena'],
+  ]);
+  assert.equal(r[0].body, 'Yogur griego natural, Manzana, Almendras');
+  assert.ok(mealReminders({ meals: PLAN_MEALS }, [], '2027-12-31', getFood, now, '2026-12-30', 30).length <= 40);
 });
 test('Alimentación: avisa si un alimento puede chocar con una alergia', () => {
   const food = (name: string, group: string) => ({ name, group }) as Food;

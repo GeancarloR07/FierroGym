@@ -142,6 +142,8 @@ export default function RootLayout() {
                 <Stack.Screen name="miembro/alimentacion" options={{ title: 'Alimentación' }} />
                 <Stack.Screen name="nutricion/datos" options={{ title: 'Mis datos' }} />
                 <Stack.Screen name="nutricion/plan" options={{ title: 'Mi plan' }} />
+                <Stack.Screen name="nutricion/cambio" options={{ title: '¿Qué comiste?', presentation: 'modal' }} />
+                <Stack.Screen name="nutricion/mercado" options={{ title: 'Lista de mercado' }} />
                 <Stack.Screen name="plan/index" options={{ title: 'Plan' }} />
                 <Stack.Screen name="plan/metas" options={{ title: 'Metas del día' }} />
                 <Stack.Screen name="plan/comida" options={{ title: 'Comida' }} />

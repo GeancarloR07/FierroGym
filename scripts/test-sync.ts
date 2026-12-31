@@ -303,6 +303,36 @@ async function main() {
     assert.equal((await seen()).consent, true);
   });
 
+  await test('Comidas del día: se registran sin señal, llegan a otro celular y el entrenador las ve; deshacer también viaja', async () => {
+    const hoy = bogotaDay();
+    const ayer = addDays(hoy, -1);
+    await food.logMeal(A, { date: hoy, slot: 'almuerzo', status: 'ok', option: 0, foods: [{ id: 'arroz-blanco', g: 158, q: 1, u: 'taza' }], kcal: 205, protein_g: 4 });
+    await food.logMeal(A, { date: hoy, slot: 'cena', status: 'skip', option: null, foods: [], kcal: 0, protein_g: 0 });
+    await food.saveDay(A, hoy, { water_ml: 750, supplements: ['s1'] });
+    await food.saveDay(A, ayer, { water_ml: 99999, supplements: [] });
+    await engine.syncOnce(A, transportFor(ana), ana);
+    const nuevo = await phone();
+    await engine.syncOnce(nuevo, transportFor(ana), ana);
+    const got = await food.listLogs(nuevo, ayer, hoy);
+    assert.deepEqual(got.map((l) => [l.slot, l.status, l.option, l.kcal, l.foods.length]).sort(), [['almuerzo', 'ok', 0, 205, 1], ['cena', 'skip', null, 0, 0]]);
+    assert.deepEqual([got.find((l) => l.slot === 'almuerzo')!.foods[0].u, await food.getDay(nuevo, hoy), (await food.getDay(nuevo, ayer)).water_ml], ['taza', { water_ml: 750, supplements: ['s1'] }, 15000]);
+    type Seen = { logs: { slot: string; status: string }[]; days: { water_ml: number }[] };
+    const seen = () => server.rpc<Seen>(coach, 'member_nutrition', { p_member: ana });
+    assert.deepEqual((await seen()).logs.map((l) => l.slot).sort(), ['almuerzo', 'cena']);
+    // Se equivocó: deshace la cena en el celular nuevo y corrige el almuerzo.
+    await food.clearMeal(nuevo, hoy, 'cena');
+    await food.logMeal(nuevo, { date: hoy, slot: 'almuerzo', status: 'swap', option: null, foods: [{ id: 'papa', g: 130 }], kcal: 112, protein_g: 2 });
+    await engine.syncOnce(nuevo, transportFor(ana), ana);
+    await engine.syncOnce(A, transportFor(ana), ana);
+    assert.deepEqual((await food.listLogs(A, hoy, hoy)).map((l) => [l.slot, l.status, l.foods[0]?.id]), [['almuerzo', 'swap', 'papa']]);
+    assert.deepEqual((await seen()).logs.map((l) => [l.slot, l.status]), [['almuerzo', 'swap']]);
+    // Volver a registrar lo que se había deshecho.
+    await food.logMeal(A, { date: hoy, slot: 'cena', status: 'ok', option: 1, foods: [], kcal: 400, protein_g: 30 });
+    assert.equal((await food.listLogs(A, hoy, hoy)).length, 2);
+    assert.equal(typeof (await food.trainedOn(A, hoy)), 'boolean');
+    assert.equal(await food.trainedOn(A, '2001-01-01'), false);
+  });
+
   await test('El entrenador ve el progreso de Ana tal como entrenó', async () => {
     const o = await server.rpc<{ name: string; last_28: number; weekly_goal: number; unit: string }[]>(coach, 'gym_overview');
     const a = o.find((x) => x.name === 'Ana')!;
