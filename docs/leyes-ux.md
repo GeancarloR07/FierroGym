@@ -112,4 +112,11 @@ En el computador, el menú va a la izquierda y el contenido no pasa de 680 px (`
 | **Tesler (la complejidad la carga la app)** | Al mover las calorías, la proteína o la grasa, los carbohidratos se cuadran solos. Los totales se suman solos y dicen "Faltan 320", no solo un color. |
 | **Modelo mental** | Las porciones van como se sirven ("1 taza", "2 huevos") y los gramos quedan al lado. |
 | **Prevención de errores** | Si un alimento puede chocar con una alergia, se avisa al buscarlo, en la comida y antes de enviar. Menos de 1.200 calorías pide el motivo. |
+| **Hick / Von Restorff** | En "Hoy" solo hay una comida abierta: la que toca según la hora, con el único botón naranja (`Cumplí`). Las demás son una fila. |
+| **Fitts** | Cumplir una comida es un toque; el agua, uno por vaso; el suplemento, uno. |
+| **Tolerancia a errores (Postel)** | "Cambié" parte de lo del plan: se quita lo que no comió y se agrega lo que sí. "No tiene que ser exacto". Se puede corregir hasta una semana atrás. |
+| **Gradiente de meta** | Anillo de comidas y barras de proteína y calorías. La racha es de proteína y aguanta hasta que termine el día. |
+| **Pico y final** | Al cerrar el día aparece "¡Día cumplido!". Si no fue bueno, dice que anotarlo también cuenta: nunca regaña. |
+| **Zeigarnik** | Los avisos por comida son opcionales y no llegan si ya se registró. Si la persona deja de abrir la app, a los 5 días se callan solos. |
+| **Reconocer en vez de recordar** | La lista de mercado sale sola del plan, en las cantidades en que se compra (crudo o seco), y se tacha sin señal. |
 | **Control y deshacer** | Lo que el entrenador va armando queda guardado en su celular: si entra una llamada, sigue donde iba, y puede descartarlo. |

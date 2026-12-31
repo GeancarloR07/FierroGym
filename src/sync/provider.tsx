@@ -14,6 +14,7 @@ import { mediaPaths } from '@/data/exercises';
 import { clearCatalog, loadCatalog, syncBase, syncCatalog } from '@/gym/catalog';
 import { deleteLocalGymMedia, prefetchGymMedia, pruneGymMedia } from '@/gym/media';
 import { clearDraft } from '@/nutrition/draft';
+import { refreshMealReminders } from '@/nutrition/reminders';
 import { clearNutrition, syncNutrition } from '@/nutrition/state';
 import { cancelAllReminders } from '@/state/reminders';
 import { cloud, friendlyError, supabase, supabaseFiles, supabaseTransport } from './supabase';
@@ -115,6 +116,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     const base = await syncBase(db, (since) => cloud.rpc('base_catalog', { p_since: since })).catch(() => false);
     // Alimentación: acceso y plan (falla si la nube no tiene la migración 0009; lo demás sigue).
     const food = await syncNutrition(db, (since) => cloud.rpc('my_nutrition', { p_since: since })).catch(() => false);
+    refreshMealReminders(db);
     if (gym || base || food) {
       pruneGymMedia(mediaPaths());
       notifyRemoteChange();

@@ -43,6 +43,7 @@ export async function setupNotifications() {
       vibrationPattern: PATTERN,
       enableVibrate: true,
     }).catch(() => {});
+    await Notifications.setNotificationChannelAsync('comidas', { name: 'Comidas', importance: Notifications.AndroidImportance.DEFAULT }).catch(() => {});
   }
 }
 

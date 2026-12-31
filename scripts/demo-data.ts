@@ -1,8 +1,10 @@
 // Gimnasio de prueba para el Supabase falso: un equipo completo con historial, para probar cada rol
 // sin tener que registrar tres personas a mano. Solo existe en la memoria de scripts/fake-supabase.ts.
-import { DEMO_PLAN } from './demo-plan';
 import { randomUUID } from 'node:crypto';
 
+import { getFood } from '../src/data/foods';
+import { snapshot } from '../src/lib/nutrition-day';
+import { DEMO_PLAN } from './demo-plan';
 import type { TestServer } from './pg-server';
 
 export const DEMO_PASSWORD = 'prueba1234';
@@ -17,6 +19,7 @@ export const DEMO_USERS = {
 
 const DAY = 86400000;
 const iso = (t: number) => new Date(t).toISOString();
+const pick = (s: { kcal: number; protein_g: number }) => ({ kcal: s.kcal, protein_g: s.protein_g });
 
 export async function seedDemo(pg: TestServer, ids: Record<keyof typeof DEMO_USERS, string>) {
   const settings = { onboarded: '1', unit: 'kg', weekly_goal: '3', experience: 'intermedio' };
@@ -65,6 +68,26 @@ export async function seedDemo(pg: TestServer, ids: Record<keyof typeof DEMO_USE
   // Su plan ya enviado, y el mismo guardado como plantilla del gimnasio.
   await pg.rpc(ids.entrenador, 'trainer_save_nutrition_plan', { p_member: ids.miembro, p_plan: DEMO_PLAN });
   await pg.rpc(ids.entrenador, 'trainer_save_nutrition_plan', { p_member: null, p_plan: { ...DEMO_PLAN, name: 'Bajar grasa 2.200', notes: '' } });
+  // 24 días siguiendo el plan casi completo (hoy queda sin registrar, para probarlo).
+  const logs: Record<string, unknown>[] = [];
+  const days: Record<string, unknown>[] = [];
+  for (let d = 24; d >= 1; d--) {
+    const date = new Date(now - 5 * 3600000 - d * DAY).toISOString().slice(0, 10);
+    const at = iso(now - d * DAY);
+    DEMO_PLAN.meals.forEach((m, i) => {
+      const status = d % 8 === 3 && m.slot === 'cena' ? 'skip' : d % 5 === 2 && m.slot === 'algo' ? 'swap' : 'ok';
+      const option = status === 'ok' ? (d + i) % m.options.length : null;
+      const foods = status === 'skip' ? [] : status === 'swap' ? [{ id: 'empanada', g: 90, q: 1, u: 'empanada' }] : m.options[option!].foods;
+      logs.push({ id: `${date}:${m.slot}`, date, slot: m.slot, status, option, foods: foods.length ? JSON.stringify(foods) : null, ...pick(snapshot(foods, getFood)), photo_path: null, taken_at: null, note: null, updated_at: at, deleted_at: null });
+    });
+    days.push({ date, water_ml: 1750 + (d % 4) * 500, supplements: d % 6 ? '["s1"]' : '[]', hunger: null, energy: null, note: null, updated_at: at });
+  }
+  await ready(ids.miembro, { nutrition_logs: logs, nutrition_days: days });
+  // La autorización y el plan los fecha el servidor: aquí se corren hacia atrás para que haya historia que ver.
+  await pg.db.exec('alter table nutrition_intake disable trigger nutrition_intake_guard');
+  await pg.db.query('update nutrition_intake set consent_at = $1 where user_id = $2', [iso(now - 25 * DAY), ids.miembro]);
+  await pg.db.exec('alter table nutrition_intake enable trigger nutrition_intake_guard');
+  await pg.db.query('update nutrition_plans set created_at = $1 where member_id = $2', [iso(now - 25 * DAY), ids.miembro]);
   await pg.rpc(ids.entrenador, 'trainer_save_routine', {
     p_member: ids.miembro,
     p_routine: {
