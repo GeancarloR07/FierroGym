@@ -101,6 +101,28 @@ const MIGRATIONS: string[] = [
   ALTER TABLE exercise_prefs ADD COLUMN hide_media INTEGER;
   CREATE TABLE IF NOT EXISTS base_media (exercise_id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL);
   `,
+  // 9 — Alimentación (fase 5.4): lo que registra la persona. El plan y el acceso NO van aquí: los escribe
+  // el entrenador y se bajan completos (ver src/nutrition/state.ts). gym_foods: alimentos propios del gimnasio.
+  `
+  CREATE TABLE IF NOT EXISTS nutrition_intake (
+    key TEXT PRIMARY KEY NOT NULL, height_cm REAL, birth_year INTEGER, sex TEXT, activity TEXT, goal TEXT,
+    allergies TEXT, intolerances TEXT, preferences TEXT, schedule TEXT, budget TEXT, conditions TEXT,
+    consent_at TEXT, updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS nutrition_logs (
+    id TEXT PRIMARY KEY NOT NULL, date TEXT NOT NULL, slot TEXT NOT NULL, status TEXT NOT NULL,
+    option INTEGER, foods TEXT, kcal REAL, protein_g REAL, photo_path TEXT, taken_at TEXT, note TEXT,
+    updated_at TEXT NOT NULL, deleted_at TEXT
+  );
+  CREATE INDEX IF NOT EXISTS nutrition_logs_date ON nutrition_logs (date);
+  CREATE TABLE IF NOT EXISTS nutrition_days (
+    date TEXT PRIMARY KEY NOT NULL, water_ml INTEGER, supplements TEXT, hunger INTEGER, energy INTEGER, note TEXT, updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS nutrition_checkins (
+    week TEXT PRIMARY KEY NOT NULL, weight_kg REAL, feeling INTEGER, note TEXT, updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS gym_foods (food_id TEXT PRIMARY KEY NOT NULL, data TEXT NOT NULL);
+  `,
 ];
 
 /** Tablas que entran en el respaldo (en orden de inserción, por las referencias). */
@@ -116,9 +138,13 @@ export const BACKUP_TABLES = [
   'body_measurements',
   'progress_photos',
   'achievements',
+  'nutrition_intake',
+  'nutrition_logs',
+  'nutrition_days',
+  'nutrition_checkins',
 ] as const;
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 export async function migrate(db: SQLiteDatabase): Promise<void> {
   await db.execAsync('PRAGMA foreign_keys = ON;');

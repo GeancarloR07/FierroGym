@@ -53,6 +53,13 @@ export async function seedDemo(pg: TestServer, ids: Record<keyof typeof DEMO_USE
     const at = now - week * 7 * DAY;
     t.body_measurements.push({ id: randomUUID(), measured_at: iso(at), weight_kg: 82 - (5 - week) * 0.4, created_at: iso(at), updated_at: iso(at), deleted_at: null });
   }
+  // Alimentación activa para Leo, con sus datos llenos. Sara (nuevo) la tiene sin activar.
+  t.nutrition_intake = [{
+    key: 'yo', height_cm: 176, birth_year: 1996, sex: 'm', activity: 'ligera', goal: 'bajar', allergies: 'Mariscos', intolerances: 'La leche entera', preferences: null,
+    schedule: 'Entro a las 7, almuerzo a las 12:30 y entreno a las 6', budget: 'Normal', conditions: null, consent_at: iso(now), updated_at: iso(now),
+  }];
+  const until = new Date(now - 5 * 3600000 + 20 * DAY).toISOString().slice(0, 10);
+  await pg.rpc(ids.entrenador, 'trainer_set_nutrition_access', { p_member: ids.miembro, p_enabled: true, p_until: until, p_note: 'Pagó por fuera' });
   await ready(ids.miembro, t);
   await pg.rpc(ids.entrenador, 'trainer_save_routine', {
     p_member: ids.miembro,

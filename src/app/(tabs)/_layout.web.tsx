@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { LogoMark } from '@/components/logo';
 import { TabsGate } from '@/components/tabs-gate';
 import { Icon, Txt, type IconName } from '@/components/ui';
+import { useNutrition } from '@/nutrition/state';
 import { useSync } from '@/sync/provider';
 import { colors, radius, spacing, TOUCH, WIDE } from '@/theme';
 
@@ -13,6 +14,7 @@ import { colors, radius, spacing, TOUCH, WIDE } from '@/theme';
  */
 export default function TabsLayoutWeb() {
   const { isStaff } = useSync();
+  const { active } = useNutrition();
   const wide = useWindowDimensions().width >= WIDE;
 
   return (
@@ -31,6 +33,9 @@ export default function TabsLayoutWeb() {
           </TabTrigger>
           <TabTrigger name="equipo" href="/equipo" asChild>
             <TabButton icon="group" label="Equipo" wide={wide} hidden={!isStaff} />
+          </TabTrigger>
+          <TabTrigger name="nutricion" href="/nutricion" asChild>
+            <TabButton icon="food" label="Nutrición" wide={wide} hidden={!active} />
           </TabTrigger>
           <TabTrigger name="progreso" href="/progreso" asChild>
             <TabButton icon="chart" label="Progreso" wide={wide} />
