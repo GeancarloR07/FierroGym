@@ -98,7 +98,7 @@ export default function Sesion() {
       <View style={styles.stats}>
         <Stat label="Duración" value={formatDuration(minutes)} />
         <Stat label="Series" value={String(allSets.filter((s) => s.type !== 'warmup').length)} />
-        <Stat label={`Volumen (${unit})`} value={formatNumber(Math.round(vol))} />
+        <Stat label={`Peso total (${unit})`} value={formatNumber(Math.round(vol))} />
       </View>
 
       {exercises.map((we) => {
@@ -121,7 +121,7 @@ export default function Sesion() {
                   </Txt>
                   <Txt variant="bodyStrong" style={{ flex: 1, fontVariant: ['tabular-nums'] }}>
                     {s.weightKg == null ? 'Peso corporal' : `${formatNumber(fromKg(s.weightKg, unit), 2)} ${unit}`} × {s.reps ?? '—'}
-                    {s.rir != null ? `  ·  RIR ${s.rir}` : ''}
+                    {s.rir != null ? `  ·  te salían ${s.rir} más` : ''}
                   </Txt>
                   {s.type !== 'normal' && s.type !== 'warmup' ? <Badge label={SET_TYPE_LABEL[s.type].long} /> : null}
                 </View>
@@ -136,8 +136,8 @@ export default function Sesion() {
 
 function compare(now: number, before: number) {
   const pct = Math.round(((now - before) / before) * 100);
-  if (pct === 0) return 'Mismo volumen';
-  return pct > 0 ? `${pct} % más volumen` : `${Math.abs(pct)} % menos volumen`;
+  if (pct === 0) return 'Moviste el mismo peso';
+  return pct > 0 ? `Moviste ${pct} % más peso` : `Moviste ${Math.abs(pct)} % menos peso`;
 }
 
 function Stat({ label, value }: { label: string; value: string }) {

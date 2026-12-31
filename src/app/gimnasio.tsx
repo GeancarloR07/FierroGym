@@ -7,7 +7,7 @@ import { Button, IconButton, Option, SectionLabel, Txt } from '@/components/ui';
 import { DEFAULT_GYM, type GymConfig } from '@/lib/plates';
 import { formatNumber } from '@/lib/units';
 import { useSettings } from '@/state/settings';
-import { colors, radius, spacing } from '@/theme';
+import { colors, column, radius, spacing } from '@/theme';
 
 /** Barra y discos del gimnasio: cada gimnasio tiene los suyos, y algunos los tienen en libras. */
 export default function Gimnasio() {
@@ -28,7 +28,7 @@ export default function Gimnasio() {
   }
 
   return (
-    <ScrollView contentContainerStyle={{ paddingBottom: spacing[8] * 2 }}>
+    <ScrollView contentContainerStyle={{ ...column, paddingBottom: spacing[8] * 2 }}>
       <SectionLabel>Unidad de los discos</SectionLabel>
       <View style={{ flexDirection: 'row', gap: spacing[2], paddingHorizontal: spacing[4] }}>
         <View style={{ flex: 1 }}>

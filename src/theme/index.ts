@@ -28,6 +28,13 @@ export const radius = { sm: 2, md: 6, lg: 12 } as const;
 /** Altura mínima de cualquier cosa tocable: manos con sudor o tiza. */
 export const TOUCH = 48;
 
+/** Desde este ancho (computador) el menú va a la izquierda. */
+export const WIDE = 900;
+/** Ancho máximo del contenido en pantallas grandes: líneas cortas, fáciles de leer. */
+export const MAX_WIDTH = 680;
+/** Centra el contenido de una pantalla y no lo deja estirar en el computador. */
+export const column = { width: '100%', maxWidth: MAX_WIDTH, alignSelf: 'center' } as const;
+
 export const fonts = {
   display: 'BigShouldersDisplay_800ExtraBold',
   displayBold: 'BigShouldersDisplay_700Bold',

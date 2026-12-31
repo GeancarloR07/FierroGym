@@ -57,3 +57,23 @@ Revisión de las pantallas nuevas contra las mismas 15 leyes (diciembre 2026).
 | 7 | Divulgación progresiva | "+ Aproximación" y "Quitar aproximaciones" viven en ⋯ | `entreno.tsx` |
 | 10 | Reconocer en vez de recordar | La fila plegada ya dice cuántas y con qué peso: "Aproximación · 2 · 50 → 75 kg" | `entreno.tsx` |
 | 13 | Efecto por defecto | "Sugerir" viene puesto, y en la rutina del entrenador, "Su ajuste" (lo que tenga el miembro) | `ajustes.tsx`, `routine-exercise-card.tsx` |
+
+## Rediseño: interfaz sencilla (diciembre 2026)
+
+La regla de esta etapa: **una pregunta por pantalla, un solo botón naranja, y lo que se usa poco a un toque más**. No se quitó ninguna función. Las filas de arriba que hablan de tablas de series, "+ sin descanso" o la pestaña Ajustes describen la versión anterior.
+
+| # | Ley | Cómo se aplica | Dónde |
+|---|-----|----------------|-------|
+| 1 | Tesler | La app decide a dónde sigue el entreno: próxima serie, superserie, siguiente ejercicio o lo que se saltó | `lib/workout-flow.ts` |
+| 2 | Carga cognitiva | Un ejercicio a la vez, con dos números grandes y un botón. El editor de rutina abre solo el ejercicio que tocas | `entreno/exercise-view.tsx`, `routine-exercise-card.tsx` |
+| 5 | Pareto | El inicio responde "¿qué hago hoy?" con un botón. Otras rutinas y "Nueva rutina" quedan debajo | `(tabs)/index.tsx` |
+| 6 | Similitud | Un solo naranja por vista: la acción principal. Las fichas elegidas se marcan en blanco | `exercise-view.tsx`, `ui.tsx` |
+| 7 | Divulgación progresiva | Tipo de serie, discos, nota, superserie y descanso viven en la hoja ⋯. Los ajustes son 4 filas que dicen lo que ya elegiste | `components/sheet.tsx`, `(tabs)/perfil.tsx` |
+| 9 | Posición serial | Pestañas: Entrenar primero y Perfil al final (3 para miembros, 4 con Equipo). Lo que borra datos, al final de "Mis datos" | `(tabs)/_layout.tsx`, `ajustes/datos.tsx` |
+| 10 | Reconocer en vez de recordar | "La vez pasada: 80 kg × 8" encima de los números. El rol se ve y se cambia en Perfil, con la misma pregunta del registro | `exercise-view.tsx`, `role-form.tsx` |
+| 11 | Parkinson | Una rayita por ejercicio y "Llevas 20 min de unos 50" | `entreno.tsx` |
+| 13 | Efecto por defecto | Progreso abre con el ejercicio que más has entrenado y dice cuánto subió: "+12,5 kg en 6 semanas" | `(tabs)/progreso.tsx`, `lib/progression.ts` (`gainOf`) |
+| — | Fitts | "Completar serie" siempre abajo y en el mismo sitio; el descanso aparece encima y no lo mueve | `exercise-view.tsx` |
+| — | Palabras | Sin siglas: "Tu fuerza" (antes 1RM), "¿Cuántas más te salían?" (antes RIR), "Peso total" (antes volumen), "Peso extra" (antes lastre), "Descendente" (antes drop) | toda la app |
+
+En el computador, el menú va a la izquierda y el contenido no pasa de 680 px (`(tabs)/_layout.web.tsx`, `theme/index.ts` → `column`).

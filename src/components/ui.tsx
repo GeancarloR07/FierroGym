@@ -7,6 +7,7 @@ import {
   Platform,
   Pressable,
   StyleSheet,
+  Switch,
   Text,
   View,
   type PressableProps,
@@ -108,6 +109,12 @@ const ICONS = {
   group: { ios: 'person.3.fill', android: 'groups', web: 'groups' },
   record: { ios: 'record.circle', android: 'radio_button_checked', web: 'radio_button_checked' },
   stop: { ios: 'stop.fill', android: 'stop', web: 'stop' },
+  person: { ios: 'person.fill', android: 'person', web: 'person' },
+  settings: { ios: 'gearshape', android: 'settings', web: 'settings' },
+  cloud: { ios: 'icloud', android: 'cloud', web: 'cloud' },
+  pause: { ios: 'pause.fill', android: 'pause', web: 'pause' },
+  left: { ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' },
+  list: { ios: 'list.bullet', android: 'format_list_bulleted', web: 'format_list_bulleted' },
   undo: { ios: 'arrow.uturn.backward', android: 'undo', web: 'undo' },
 } as const satisfies Record<string, Extract<SymbolViewProps['name'], object>>;
 
@@ -279,6 +286,33 @@ export function SectionLabel({ children, style, right }: { children: ReactNode; 
 export function Card({ children, style, tone = 'yunque' }: { children: ReactNode; style?: StyleProp<ViewStyle>; tone?: 'yunque' | 'brasa' | 'oro' }) {
   const bg = tone === 'brasa' ? colors.brasaTenue : tone === 'oro' ? colors.oroTenue : colors.yunque;
   return <View style={[{ backgroundColor: bg, borderRadius: radius.lg, padding: spacing[4], gap: spacing[3] }, style]}>{children}</View>;
+}
+
+/** Fila que lleva a otra pantalla: ícono, nombre, resumen de lo que hay elegido y flecha. */
+export function LinkRow({ icon, title, detail, onPress }: { icon?: IconName; title: string; detail?: string; onPress: () => void }) {
+  return (
+    <Row onPress={onPress} accessibilityRole="button" accessibilityLabel={detail ? `${title}. ${detail}` : title}>
+      {icon ? <Icon name={icon} color={colors.inkMuted} size={22} /> : null}
+      <View style={{ flex: 1 }}>
+        <Txt variant="bodyStrong">{title}</Txt>
+        {detail ? <Txt variant="caption" numberOfLines={2}>{detail}</Txt> : null}
+      </View>
+      <Icon name="right" color={colors.inkMuted} />
+    </Row>
+  );
+}
+
+/** Fila con interruptor. */
+export function SwitchRow({ title, detail, value, onChange }: { title: string; detail?: string; value: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <Row>
+      <View style={{ flex: 1 }}>
+        <Txt variant="bodyStrong">{title}</Txt>
+        {detail ? <Txt variant="caption">{detail}</Txt> : null}
+      </View>
+      <Switch value={value} onValueChange={onChange} trackColor={{ true: colors.brasa, false: colors.acero }} accessibilityLabel={title} />
+    </Row>
+  );
 }
 
 export function ExerciseThumb({ id, size = 48 }: { id: string; size?: number }) {

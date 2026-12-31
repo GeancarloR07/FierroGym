@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { RoutineExerciseCard } from '@/components/routine-exercise-card';
+import { RoutineExerciseCard, RoutineList } from '@/components/routine-exercise-card';
 import { Button, Card, IconButton, Txt } from '@/components/ui';
 import { getExercise, prefetchGifs } from '@/data/exercises';
 import {
@@ -22,7 +22,7 @@ import {
 import { estimateMinutes } from '@/lib/progression';
 import { formatDuration, recommendedRest } from '@/lib/rest';
 import { useLoad, useSettings } from '@/state/settings';
-import { colors, fonts, spacing } from '@/theme';
+import { colors, column, fonts, spacing } from '@/theme';
 import { ask } from '@/lib/ask';
 
 export default function RutinaEditor() {
@@ -35,6 +35,7 @@ export default function RutinaEditor() {
     return { routine, active };
   }, [db, id]);
   const [name, setName] = useState('');
+  const [open, setOpen] = useState<string | null>(null);
 
   const exKey = data?.routine?.exercises.map((e) => e.exerciseId).join(',');
   useEffect(() => {
@@ -84,7 +85,7 @@ export default function RutinaEditor() {
           headerRight: () => (assigned ? null : <IconButton name="trash" label="Borrar rutina" color={colors.inkMuted} onPress={confirmDelete} />),
         }}
       />
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 120 }} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={{ ...column, paddingBottom: insets.bottom + 120 }} keyboardShouldPersistTaps="handled">
         <View style={{ paddingHorizontal: spacing[4], paddingBottom: spacing[4] }}>
           <TextInput
             editable={!assigned}
@@ -101,21 +102,21 @@ export default function RutinaEditor() {
           />
           <Txt variant="caption">
             {routine?.exercises.length
-              ? `${routine.exercises.length} ejercicios · ≈${formatDuration(estimateMinutes(routine.exercises.map((re) => ({ sets: re.sets, restSeconds: restOf(re) }))))}. `
-              : ''}
-            Cuando llegues al tope del rango en todas las series, la app te dice que subas peso.
+              ? `${routine.exercises.length} ${routine.exercises.length === 1 ? 'ejercicio' : 'ejercicios'} · unos ${formatDuration(estimateMinutes(routine.exercises.map((re) => ({ sets: re.sets, restSeconds: restOf(re) }))))}`
+              : 'Agrega los ejercicios que quieras hacer.'}
           </Txt>
         </View>
 
         {assigned ? (
-          <Card tone="brasa" style={{ marginHorizontal: spacing[4], marginBottom: spacing[3] }}>
-            <Txt variant="label" style={{ color: colors.brasa }}>Rutina de tu entrenador</Txt>
-            <Txt variant="bodyStrong">{routine.assignedByName ?? 'Tu entrenador'} la armó para ti.</Txt>
+          <Card style={{ marginHorizontal: spacing[4], marginBottom: spacing[3] }}>
+            <Txt variant="bodyStrong">{routine.assignedByName ?? 'Tu entrenador'} la armó para ti</Txt>
             {routine.note ? <Txt style={{ color: colors.ink }}>{routine.note}</Txt> : null}
-            <Txt variant="caption" style={{ color: colors.ink }}>Los cambios los hace tu entrenador. Tú solo entrena: la app te va diciendo cuándo subir.</Txt>
+            <Txt variant="caption">Los cambios los hace tu entrenador. Tú solo entrena.</Txt>
           </Card>
         ) : null}
 
+        {routine.exercises.length ? (
+        <RoutineList>
         {routine.exercises.map((re, i) => (
           <RoutineExerciseCard
             key={re.id}
@@ -125,6 +126,8 @@ export default function RutinaEditor() {
             unit={settings.unit}
             experience={settings.experience}
             readOnly={assigned}
+            open={open === re.id}
+            onToggle={() => setOpen(open === re.id ? null : re.id)}
             onMove={async (dir) => {
               await moveRoutineExercise(db, id, re.id, dir);
               reload();
@@ -145,11 +148,14 @@ export default function RutinaEditor() {
             }}
           />
         ))}
+        </RoutineList>
+        ) : null}
 
         <View style={{ padding: spacing[4], gap: spacing[2], display: assigned ? 'none' : 'flex' }}>
           <Button
             title="Agregar ejercicios"
             icon="plus"
+            variant={routine.exercises.length ? 'secondary' : 'primary'}
             onPress={async () => {
               await saveName();
               router.push({ pathname: '/ejercicios', params: { routineId: id } });
@@ -158,13 +164,13 @@ export default function RutinaEditor() {
         </View>
       </ScrollView>
       <View style={[styles.footer, { paddingBottom: insets.bottom + spacing[2] }]}>
-        <Button
-          title={active ? 'Ya tienes un entreno en curso' : 'Empezar esta rutina'}
-          variant="primary"
-          icon={active ? undefined : 'play'}
-          disabled={!!active || routine.exercises.length === 0}
-          onPress={empezar}
-        />
+        <View style={column}>
+          {active ? (
+            <Button title="Volver al entreno en curso" onPress={() => router.push('/entreno')} />
+          ) : routine.exercises.length ? (
+            <Button title="Empezar" variant="primary" icon="play" onPress={empezar} accessibilityLabel={`Empezar ${routine.name}`} />
+          ) : null}
+        </View>
       </View>
     </>
   );

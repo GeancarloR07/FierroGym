@@ -178,7 +178,7 @@ export default function Miembro() {
               <View style={{ flex: 1, gap: 2 }}>
                 <Txt variant="bodyStrong" numberOfLines={1}>{ex?.name ?? e.exercise_id}</Txt>
                 <Txt variant="caption">
-                  1RM estimado {formatWeight(e.best, unit)} · {e.sessions} {e.sessions === 1 ? 'sesión' : 'sesiones'}
+                  Fuerza {formatWeight(e.best, unit)} · {e.sessions} {e.sessions === 1 ? 'sesión' : 'sesiones'}
                 </Txt>
                 {e.stalled || e.records ? (
                   <View style={{ flexDirection: 'row', gap: 6 }}>
@@ -205,7 +205,7 @@ export default function Miembro() {
             <View style={{ flex: 1 }}>
               <Txt variant="bodyStrong">{w.name}</Txt>
               <Txt variant="caption">
-                {fmtDate(w.started_at)} · {w.sets} series · {formatWeight(w.volume_kg, unit)} de volumen
+                {fmtDate(w.started_at)} · {w.sets} series · {formatWeight(w.volume_kg, unit)} en total
               </Txt>
             </View>
           </Row>

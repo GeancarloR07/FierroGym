@@ -1,22 +1,17 @@
 import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 
+import { LeaveGymButton, RoleForm } from '@/components/role-form';
 import { Button, Card, Txt } from '@/components/ui';
 import { ask, notify } from '@/lib/ask';
 import { useSync, type Membership } from '@/sync/provider';
 import { cloud, friendlyError } from '@/sync/supabase';
-import { colors, fonts, radius, spacing, TOUCH } from '@/theme';
-
-const ROLE: Record<string, string> = { member: 'Miembro', trainer: 'Entrenador', owner: 'Dueño · entrenador' };
+import { GYM_ROLE_LABEL } from '@/lib/role';
+import { colors, column, spacing } from '@/theme';
 
 export default function MiGym() {
   const sync = useSync();
-  const [code, setCode] = useState('');
-  const [gymName, setGymName] = useState('');
-  const [creating, setCreating] = useState(false);
-  const [busy, setBusy] = useState(false);
   const m = sync.membership;
 
   if (!sync.session) {
@@ -30,7 +25,6 @@ export default function MiGym() {
   }
 
   async function run(fn: () => Promise<Membership | { error: string }>) {
-    setBusy(true);
     try {
       const res = await fn();
       if (res && 'error' in res) {
@@ -42,25 +36,23 @@ export default function MiGym() {
       await sync.syncNow();
     } catch (e) {
       notify('No se pudo', friendlyError(e));
-    } finally {
-      setBusy(false);
     }
   }
 
   if (m) {
     const staff = m.role !== 'member';
     return (
-      <ScrollView contentContainerStyle={{ padding: spacing[4], gap: spacing[4] }}>
+      <ScrollView contentContainerStyle={{ ...column, padding: spacing[4], gap: spacing[4] }}>
         <View style={{ gap: spacing[1] }}>
           <Txt variant="titulo">{m.name}</Txt>
-          <Txt variant="caption">{ROLE[m.role]}</Txt>
+          <Txt variant="caption">{GYM_ROLE_LABEL[m.role]}</Txt>
         </View>
         {staff && m.member_code ? (
           <Card>
             <Txt variant="label">Código para tus miembros</Txt>
             <Txt variant="numeroXl" style={{ letterSpacing: 6 }} selectable>{m.member_code}</Txt>
             <Txt variant="caption" style={{ color: colors.ink }}>
-              Cada miembro lo escribe en Fierro → Ajustes → Cuenta → Gimnasio. Desde ese momento ves su progreso y le puedes mandar rutinas.
+              Cada miembro lo escribe al registrarse, o en Perfil → Mi gimnasio. Desde ahí ves su progreso y le mandas rutinas.
             </Txt>
             <View style={{ flexDirection: 'row', gap: spacing[2] }}>
               <Button title="Copiar" variant="ghost" onPress={() => Clipboard.setStringAsync(m.member_code!)} />
@@ -110,83 +102,16 @@ export default function MiGym() {
         ) : (
           <Txt style={{ color: colors.inkMuted }}>Tus entrenadores ven tus entrenos, récords y medidas (nunca tus fotos), y te pueden mandar rutinas.</Txt>
         )}
-        {m.role !== 'owner' ? (
-          <Button
-            title="Salir del gimnasio"
-            variant="ghost"
-            onPress={() =>
-              ask('¿Salir del gimnasio?', 'Tus entrenadores dejan de ver tu progreso. Tus datos siguen siendo tuyos.', 'Salir', () =>
-                run(async () => {
-                  await cloud.rpc('leave_gym');
-                  return null;
-                }), { destructive: true })
-            }
-            style={{ alignSelf: 'flex-start' }}
-          />
-        ) : null}
+        {m.role !== 'owner' ? <LeaveGymButton /> : null}
       </ScrollView>
     );
   }
 
+  // Todavía sin gimnasio: la misma pregunta del registro (unirse con código o crear el suyo).
   return (
-    <ScrollView contentContainerStyle={{ padding: spacing[4], gap: spacing[4] }} keyboardShouldPersistTaps="handled">
-      <Txt variant="titulo">Tu gimnasio</Txt>
-      <Card>
-        <Txt variant="bodyStrong">Únete con el código de tu entrenador</Txt>
-        <TextInput
-          value={code}
-          onChangeText={(t) => setCode(t.toUpperCase())}
-          placeholder="ABC123"
-          placeholderTextColor={colors.inkMuted}
-          autoCapitalize="characters"
-          autoCorrect={false}
-          maxLength={12}
-          style={[styles.input, { letterSpacing: 6, textAlign: 'center', fontFamily: fonts.display, fontSize: 28 }]}
-          accessibilityLabel="Código del gimnasio"
-        />
-        <Txt variant="caption" style={{ color: colors.ink }}>
-          Al unirte, los entrenadores de tu gimnasio ven tus entrenos, récords, rutinas y medidas, y te pueden mandar rutinas. Tus fotos nunca. Puedes salirte cuando quieras.
-        </Txt>
-        <Button
-          title="Unirme"
-          variant="primary"
-          disabled={code.trim().length < 6}
-          loading={busy && !creating}
-          onPress={() => run(() => cloud.rpc<Membership | { error: string }>('join_gym', { p_code: code }))}
-        />
-      </Card>
-
-      {!creating ? (
-        <Button title="Soy dueño: crear mi gimnasio" variant="ghost" onPress={() => setCreating(true)} style={{ alignSelf: 'flex-start' }} />
-      ) : (
-        <Card>
-          <Txt variant="bodyStrong">Crear gimnasio</Txt>
-          <Txt variant="caption" style={{ color: colors.ink }}>Quedas como dueño y entrenador. Te damos un código para tus miembros y otro para tus entrenadores.</Txt>
-          <TextInput
-            value={gymName}
-            onChangeText={setGymName}
-            placeholder="Nombre del gimnasio"
-            placeholderTextColor={colors.inkMuted}
-            style={styles.input}
-            accessibilityLabel="Nombre del gimnasio"
-          />
-          <Button title="Crear" variant="primary" disabled={gymName.trim().length < 2} loading={busy} onPress={() => run(() => cloud.rpc<Membership>('create_gym', { p_name: gymName }))} />
-        </Card>
-      )}
+    <ScrollView contentContainerStyle={{ ...column, padding: spacing[4], gap: spacing[4] }} keyboardShouldPersistTaps="handled">
+      <Txt variant="titulo">¿Cómo usas Fierro?</Txt>
+      <RoleForm onDone={() => (router.canGoBack() ? router.back() : router.replace('/perfil'))} />
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  input: {
-    minHeight: TOUCH,
-    color: colors.ink,
-    backgroundColor: colors.carbon,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.inkMuted,
-    paddingHorizontal: spacing[3],
-    fontFamily: fonts.sans,
-    fontSize: 16,
-  },
-});

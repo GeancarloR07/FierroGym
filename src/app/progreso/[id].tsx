@@ -9,7 +9,7 @@ import { exerciseSessions } from '@/db/progress';
 import { bestOf, recordsOf, stagnation } from '@/lib/progression';
 import { formatNumber, formatWeight, fromKg } from '@/lib/units';
 import { useLoad, useSettings } from '@/state/settings';
-import { colors, spacing } from '@/theme';
+import { colors, column, spacing } from '@/theme';
 
 export default function ProgresoEjercicio() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -30,7 +30,7 @@ export default function ProgresoEjercicio() {
   const stall = stagnation(sessions, unit);
 
   return (
-    <ScrollView contentContainerStyle={{ paddingBottom: spacing[8] * 2 }}>
+    <ScrollView contentContainerStyle={{ ...column, paddingBottom: spacing[8] * 2 }}>
       <Stack.Screen options={{ title: '' }} />
       <View style={{ paddingHorizontal: spacing[4], gap: spacing[1] }}>
         <Txt variant="titulo">{ex.name}</Txt>
@@ -44,30 +44,30 @@ export default function ProgresoEjercicio() {
       ) : (
         <>
           <View style={{ flexDirection: 'row', padding: spacing[4], gap: spacing[3] }}>
-            <Stat label="1RM estimado" value={allBest ? formatWeight(allBest.e1rm, unit) : '—'} />
+            <Stat label="Tu fuerza" value={allBest ? formatWeight(allBest.e1rm, unit) : '—'} />
             <Stat label="Mejor serie" value={allBest ? `${formatNumber(fromKg(allBest.weightKg, unit), 2)}×${allBest.reps}` : '—'} />
-            <Stat label="Sesiones" value={String(sessions.length)} />
+            <Stat label="Días" value={String(sessions.length)} />
           </View>
 
           {stall ? (
             <Card tone="brasa" style={{ marginHorizontal: spacing[4] }}>
-              <Txt variant="bodyStrong">Semana de descarga: {formatWeight(stall.weightKg, unit)}</Txt>
+              <Txt variant="bodyStrong">Baja a {formatWeight(stall.weightKg, unit)} una semana</Txt>
               <Txt variant="caption" style={{ color: colors.ink }}>
                 {stall.text}. La próxima vez que lo entrenes, la app te lo propone.
               </Txt>
             </Card>
           ) : null}
 
-          <SectionLabel>1RM estimado por sesión</SectionLabel>
+          <SectionLabel>Tu fuerza, día a día</SectionLabel>
           <View style={{ paddingHorizontal: spacing[4] }}>
-            <LineChart data={points} seriesLabel="1RM estimado" formatY={(v) => `${formatNumber(v)} ${unit}`} />
+            <LineChart data={points} seriesLabel="Tu fuerza" formatY={(v) => `${formatNumber(v)} ${unit}`} />
             <Txt variant="caption" style={{ marginTop: spacing[2] }}>
-              Es el peso que podrías levantar 1 vez según tu mejor serie (fórmula de Epley). Sirve para comparar días con distintas reps.
+              Es lo máximo que podrías levantar una vez, calculado con tu mejor serie del día. Así se comparan días con distintas repeticiones.
             </Txt>
           </View>
 
           {/* La tabla es la versión accesible de la gráfica */}
-          <SectionLabel>Sesiones</SectionLabel>
+          <SectionLabel>Días que lo entrenaste</SectionLabel>
           {[...sessions].reverse().map((s, i) => {
             const b = bestOf(s.sets);
             const isRecord = recordIds.has(s.workoutId);
@@ -79,7 +79,7 @@ export default function ProgresoEjercicio() {
                     <Txt variant="bodyStrong">{new Date(s.date).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })}</Txt>
                   </View>
                   <Txt style={{ flex: 1 }} numberOfLines={2}>
-                    {s.sets.map((x) => `${x.weightKg == null ? 'PC' : formatNumber(fromKg(x.weightKg, unit), 2)}×${x.reps ?? '—'}`).join('  ')}
+                    {s.sets.map((x) => `${x.weightKg == null ? 'tu peso ' : formatNumber(fromKg(x.weightKg, unit), 2)}×${x.reps ?? '—'}`).join('  ')}
                   </Txt>
                   {isRecord ? <Icon name="trophy" color={colors.oro} size={18} /> : null}
                   <Txt variant="caption" style={{ width: 64, textAlign: 'right' }}>

@@ -1,6 +1,7 @@
 // Lógica de progreso: 1RM estimado, récords, doble progresión y estancamiento.
 // Todo es puro (sin base de datos) para poder probarlo sin teléfono.
 import type { PrevSet, SetType } from './prefill';
+import { formatClock } from './rest';
 import { toKg, weightStep, type Unit } from './units';
 
 /** 1RM estimado con la fórmula de Epley. Con 1 rep, es el mismo peso. */
@@ -83,7 +84,7 @@ export function doubleProgression(
 
   if (work.every((s) => (s.reps ?? 0) >= repMax)) {
     return bodyweight
-      ? { kind: 'up-weight', weightKg: inc, repMin, bodyweight: true, text: `Llegaste a ${repMax} reps en todas: agrega lastre` }
+      ? { kind: 'up-weight', weightKg: inc, repMin, bodyweight: true, text: `Llegaste a ${repMax} reps en todas: agrega peso extra` }
       : { kind: 'up-weight', weightKg: top + inc, repMin, text: `Llegaste a ${repMax} reps en todas: hoy sube el peso` };
   }
   const targets = work.map((s) => Math.min(repMax, Math.max(repMin, (s.reps ?? 0) + 1)));
@@ -130,6 +131,21 @@ export function startOfWeek(d: Date): Date {
   const day = (x.getDay() + 6) % 7;
   x.setDate(x.getDate() - day);
   return x;
+}
+
+/** Cuánto subió (o bajó) entre el primer y el último día, y en cuántas semanas. Con un solo día no hay cambio que contar. */
+export function gainOf(points: { date: string; kg: number }[]): { deltaKg: number; weeks: number } | null {
+  if (points.length < 2) return null;
+  const first = points[0];
+  const last = points[points.length - 1];
+  const days = (new Date(last.date).getTime() - new Date(first.date).getTime()) / 86400000;
+  return { deltaKg: last.kg - first.kg, weeks: Math.max(1, Math.round(days / 7)) };
+}
+
+/** Un ejercicio de la rutina en una frase: "3 series de 8 a 10 · descanso 2:00". */
+export function routineLine(item: { sets: number; repMin: number; repMax: number }, restSeconds: number): string {
+  const reps = item.repMin === item.repMax ? String(item.repMin) : `${item.repMin} a ${item.repMax}`;
+  return `${item.sets} ${item.sets === 1 ? 'serie' : 'series'} de ${reps} · descanso ${formatClock(restSeconds)}`;
 }
 
 /** Duración estimada de una rutina: cada serie ~40 s de trabajo + su descanso. */

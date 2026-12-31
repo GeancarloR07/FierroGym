@@ -19,6 +19,7 @@ export function BigStepper({
   decimals = true,
   emptyText = '—',
   startAt = null,
+  large,
   onChange,
 }: {
   label: string;
@@ -30,6 +31,8 @@ export function BigStepper({
   emptyText?: string;
   /** Si está vacío, el primer “+” salta a este valor (p. ej. la barra sola). */
   startAt?: number | null;
+  /** Para el entreno: número gigante y botones anchos, para tocar sin mirar mucho. */
+  large?: boolean;
   onChange: (v: number | null) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -60,13 +63,13 @@ export function BigStepper({
   }
 
   return (
-    <View style={styles.wrap}>
+    <View style={large ? styles.wrapLarge : styles.wrap}>
       <Txt variant="label" style={{ textAlign: 'center' }}>
         {label}
       </Txt>
       <View style={styles.row}>
-        <Tap haptic={false} onPress={() => bump(-1)} style={styles.btn} pressedStyle={styles.pressed} accessibilityLabel={`Menos ${label}`} hitSlop={4}>
-          <Icon name="minus" size={22} />
+        <Tap haptic={false} onPress={() => bump(-1)} style={[styles.btn, large && styles.btnLarge]} pressedStyle={styles.pressed} accessibilityLabel={`Menos ${label}`} hitSlop={4}>
+          <Icon name="minus" size={large ? 28 : 22} />
         </Tap>
         {editing ? (
           <TextInput
@@ -83,7 +86,7 @@ export function BigStepper({
             selectTextOnFocus
             keyboardType={decimals ? 'decimal-pad' : 'number-pad'}
             returnKeyType="done"
-            style={styles.input}
+            style={[styles.input, large && { fontSize: 56 }]}
             accessibilityLabel={label}
           />
         ) : (
@@ -92,14 +95,17 @@ export function BigStepper({
               variant="numero"
               numberOfLines={1}
               adjustsFontSizeToFit
-              style={{ color: value == null ? colors.inkMuted : colors.ink, fontSize: sizeFor(value == null ? emptyText : formatNumber(value, decimals ? 2 : 0)) }}>
+              style={[
+                { color: value == null ? colors.inkMuted : colors.ink, fontSize: sizeFor(value == null ? emptyText : formatNumber(value, decimals ? 2 : 0)) },
+                large && { fontSize: value == null && emptyText.length > 2 ? 32 : 60, lineHeight: 62 },
+              ]}>
               {value == null ? emptyText : formatNumber(value, decimals ? 2 : 0)}
             </Txt>
-            {unit ? <Txt variant="caption" style={{ marginTop: -4 }}>{unit}</Txt> : null}
+            {unit ? <Txt variant={large ? 'label' : 'caption'} style={{ marginTop: large ? -2 : -4, textTransform: 'none' }}>{unit}</Txt> : null}
           </Tap>
         )}
-        <Tap haptic={false} onPress={() => bump(1)} style={styles.btn} pressedStyle={styles.pressed} accessibilityLabel={`Más ${label}`} hitSlop={4}>
-          <Icon name="plus" size={22} />
+        <Tap haptic={false} onPress={() => bump(1)} style={[styles.btn, large && styles.btnLarge]} pressedStyle={styles.pressed} accessibilityLabel={`Más ${label}`} hitSlop={4}>
+          <Icon name="plus" size={large ? 28 : 22} />
         </Tap>
       </View>
     </View>
@@ -113,6 +119,8 @@ function sizeFor(text: string): number {
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, gap: spacing[1] },
+  wrapLarge: { gap: spacing[1] },
+  btnLarge: { width: 72, height: 72, backgroundColor: colors.yunque },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing[1] },
   btn: {
     width: TOUCH - 4,

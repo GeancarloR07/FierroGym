@@ -4,7 +4,7 @@ import { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { RoutineExerciseCard, type RoutineItem } from '@/components/routine-exercise-card';
+import { RoutineExerciseCard, RoutineList, type RoutineItem } from '@/components/routine-exercise-card';
 import { Button, Card, Chip, Txt } from '@/components/ui';
 import { getExercise } from '@/data/exercises';
 import { getRoutine, listRoutines, type RoutineSummary } from '@/db/repo';
@@ -15,7 +15,7 @@ import { parseWarmupMode } from '@/lib/warmup';
 import { cachedMember } from '@/state/member-cache';
 import { takePicked } from '@/state/pick-store';
 import { cloud, friendlyError } from '@/sync/supabase';
-import { colors, fonts, radius, spacing, TOUCH } from '@/theme';
+import { colors, column, fonts, radius, spacing, TOUCH } from '@/theme';
 
 type Item = RoutineItem & { id?: string; key: string };
 
@@ -62,6 +62,7 @@ export default function RutinaMiembro() {
   );
   const [mine, setMine] = useState<RoutineSummary[] | null>(null);
   const [saving, setSaving] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
 
   // Al volver del selector de ejercicios, se agregan los elegidos.
   useFocusEffect(
@@ -144,7 +145,7 @@ export default function RutinaMiembro() {
   return (
     <View style={{ flex: 1 }}>
       <Stack.Screen options={{ title: routine ? 'Editar rutina' : `Rutina para ${first}` }} />
-      <ScrollView contentContainerStyle={{ padding: spacing[4], gap: spacing[3], paddingBottom: 140 + insets.bottom }} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={{ ...column, padding: spacing[4], gap: spacing[3], paddingBottom: 140 + insets.bottom }} keyboardShouldPersistTaps="handled">
         <TextInput
           value={name}
           onChangeText={setName}
@@ -165,10 +166,12 @@ export default function RutinaMiembro() {
           accessibilityLabel="Nota para el miembro"
         />
         <Txt variant="caption">
-          Pesos e incrementos en {unit}, como lo tiene configurado {first}. Lo que definas aquí manda sobre lo que la app le sugiere.
+          Lo que definas aquí manda sobre lo que la app le sugiere a {first}. Pesos en {unit}.
         </Txt>
 
-        <View style={{ marginHorizontal: -spacing[4], gap: spacing[3] }}>
+        {items.length ? (
+        <View style={{ marginHorizontal: -spacing[4] }}>
+        <RoutineList>
         {items.map((it, i) => (
           <RoutineExerciseCard
             key={it.key}
@@ -177,14 +180,17 @@ export default function RutinaMiembro() {
             count={items.length}
             unit={unit}
             experience={experience}
-            restHint={`Sugerido para nivel ${experience}`}
+            open={open === it.key}
+            onToggle={() => setOpen(open === it.key ? null : it.key)}
             showWarmup
             onChange={(p) => change(i, p)}
             onMove={(dir) => move(i, dir)}
             onRemove={() => setItems((l) => l.filter((_, j) => j !== i))}
           />
         ))}
+        </RoutineList>
         </View>
+        ) : null}
 
         <Button title="Agregar ejercicios" icon="plus" onPress={() => router.push({ pathname: '/ejercicios', params: { pick: '1' } })} />
         {mine == null ? (
@@ -220,6 +226,7 @@ export default function RutinaMiembro() {
         ) : null}
       </ScrollView>
       <View style={[styles.footer, { paddingBottom: insets.bottom + spacing[3] }]}>
+        <View style={column}>
         <Button
           title={routine ? 'Guardar cambios' : `Enviar a ${first}`}
           variant="primary"
@@ -227,6 +234,7 @@ export default function RutinaMiembro() {
           loading={saving}
           onPress={save}
         />
+        </View>
       </View>
     </View>
   );

@@ -8,7 +8,7 @@ import { Button, Card, Txt } from '@/components/ui';
 import { notify } from '@/lib/ask';
 import { useSettings } from '@/state/settings';
 import { useSync } from '@/sync/provider';
-import { colors, fonts, radius, spacing, TOUCH } from '@/theme';
+import { colors, column, fonts, radius, spacing, TOUCH } from '@/theme';
 
 type Mode = 'inicio' | 'crear' | 'entrar';
 
@@ -71,7 +71,7 @@ export default function Bienvenida() {
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.carbon }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView
-        contentContainerStyle={{ flexGrow: 1, padding: spacing[6], paddingTop: insets.top + spacing[8] * 2, paddingBottom: insets.bottom + spacing[6], gap: spacing[6] }}
+        contentContainerStyle={{ ...column, maxWidth: 480, flexGrow: 1, padding: spacing[6], paddingTop: insets.top + spacing[8] * 2, paddingBottom: insets.bottom + spacing[6], gap: spacing[6] }}
         keyboardShouldPersistTaps="handled">
         <View style={{ alignItems: 'center', gap: spacing[3] }}>
           <LogoMark size={88} />

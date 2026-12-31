@@ -15,7 +15,7 @@ export default function Historial() {
 
   if (!data || !settings) return null;
   if (data.length === 0) {
-    return <Empty title="Aún no hay entrenos" detail="Cuando termines tu primer entreno, aparece aquí con sus series y el volumen total." />;
+    return <Empty title="Aún no hay entrenos" detail="Cuando termines tu primer entreno, aparece aquí con sus series y el peso que moviste." />;
   }
 
   // Agrupa por mes: "noviembre de 2026".

@@ -25,7 +25,8 @@ CI=1 npx expo start       # unos segundos, para regenerar las rutas tipadas tras
 
 | Dónde | Qué |
 |---|---|
-| `src/app/` | Pantallas (expo-router). `(tabs)/_layout.tsx`: máx. 5 pestañas; se esconden con `hidden`. |
+| `src/app/` | Pantallas (expo-router). `(tabs)/_layout.tsx`: máx. 5 pestañas; se esconden con `hidden`. En el navegador manda `(tabs)/_layout.web.tsx` (menú a la izquierda): **si agregas una pestaña, va en los dos**. Los ajustes viven en `ajustes/` y se entra por la pestaña Perfil. |
+| `src/components/entreno/` | El entreno, un ejercicio a la vez. A dónde sigue después de cada serie lo decide `lib/workout-flow.ts` (puro, con pruebas). |
 | `src/db/schema.ts` | SQLite local. Migraciones con `PRAGMA user_version`. **Subir `SCHEMA_VERSION`** y agregar el paso; nunca editar uno viejo. `BACKUP_TABLES` = lo que va al respaldo JSON. |
 | `src/db/repo.ts`, `progress.ts` | Consultas. |
 | `src/sync/engine.ts` | `SYNC_TABLES`, `SYNC_SETTINGS`, outbox, push/pull, `wipeLocal`. |
@@ -33,7 +34,7 @@ CI=1 npx expo start       # unos segundos, para regenerar las rutas tipadas tras
 | `src/data/exercises.ts` | Catálogo base + lo del gimnasio encima (`setGymCatalog`). |
 | `src/gym/` | Biblioteca del gimnasio: catálogo, videos en caché, subida. |
 | `src/lib/` | Lógica pura con pruebas: progresión, descanso, discos (`plates.ts`), unidades, prellenado. |
-| `src/components/ui.tsx` | `Tap` (respuesta al tocar), `Card`, íconos, `ExerciseThumb`. Úsalos, no crees otros parecidos. |
+| `src/components/ui.tsx` | `Tap` (respuesta al tocar), `Card`, `LinkRow`, `SwitchRow`, íconos, `ExerciseThumb`. `sheet.tsx`: hoja de opciones desde abajo; para abrir otra cosa desde ella usa `afterClose`. Úsalos, no crees otros parecidos. |
 | `src/theme/` | Colores y tipografía (paleta Noche, Big Shoulders Display + Barlow). Nada de colores sueltos en las pantallas. |
 | `supabase/migrations/` | SQL del servidor. **Ya aplicadas en la nube: 0001–0004. Nunca las edites**; lo nuevo va en `0005_...sql`, `0006_...`. |
 | `scripts/` | Pruebas (`test-*.ts`), PGlite (`pg-server.ts`), Supabase falso. |
@@ -108,7 +109,9 @@ Columnas nuevas en una tabla que ya existe: van en los dos lados (celular y serv
 
 - Sigue `docs/leyes-ux.md`:
   - pocos toques (Fitts),
+  - una pregunta por pantalla y **un solo botón naranja (`primary`) por vista**,
   - lo avanzado detrás de ⋯ (divulgación progresiva),
+  - palabras de la calle, sin siglas (nada de RIR, 1RM, PC, drop),
   - defaults buenos,
   - mostrar lo de la vez pasada en lugar de pedir que el usuario lo recuerde,
   - grupos en `Card`.

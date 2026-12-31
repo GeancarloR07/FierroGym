@@ -1,24 +1,14 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { LogoMark } from '@/components/logo';
-import { Button, Card, Chip, Icon, Row, SectionLabel, Txt } from '@/components/ui';
-import { ask, notify } from '@/lib/ask';
+import { Button, Card, Chip, Txt } from '@/components/ui';
+import { notify } from '@/lib/ask';
 import { useSettings } from '@/state/settings';
 import { useSync } from '@/sync/provider';
-import { colors, fonts, radius, spacing, TOUCH } from '@/theme';
-
-function ago(iso: string | null) {
-  if (!iso) return 'todavía no';
-  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
-  if (m < 1) return 'hace un momento';
-  if (m < 60) return `hace ${m} min`;
-  const h = Math.round(m / 60);
-  if (h < 24) return `hace ${h} h`;
-  return new Date(iso).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' });
-}
+import { colors, column, fonts, radius, spacing, TOUCH } from '@/theme';
 
 export default function Cuenta() {
   const params = useLocalSearchParams<{ modo?: string }>();
@@ -61,99 +51,13 @@ export default function Cuenta() {
     }
   }
 
-  // ─────────── Con sesión: estado de la nube ───────────
-  if (sync.session) {
-    const st = sync.status;
-    const stateText =
-      st.state === 'syncing' ? 'Sincronizando…'
-        : st.state === 'offline' ? 'Sin conexión: se sube cuando vuelva el internet'
-          : st.state === 'error' ? `No se pudo sincronizar: ${st.error}`
-            : st.pending > 0 ? `${st.pending} cambios por subir`
-              : 'Todo guardado en la nube';
-    return (
-      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + spacing[8] }}>
-        <View style={{ paddingHorizontal: spacing[4], gap: spacing[1] }}>
-          <Txt variant="titulo">{sync.displayName || 'Tu cuenta'}</Txt>
-          <Txt variant="caption">{sync.session.user.email}</Txt>
-        </View>
-        <Card style={{ margin: spacing[4] }} tone={st.state === 'error' ? 'brasa' : 'yunque'}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[2] }}>
-            <Icon name={st.state === 'idle' && st.pending === 0 ? 'check' : 'upload'} color={st.state === 'error' ? colors.brasa : colors.ink} />
-            <Txt variant="bodyStrong" style={{ flex: 1 }}>{stateText}</Txt>
-          </View>
-          <Txt variant="caption">
-            Última sincronización: {ago(st.lastSyncAt)}. Se sincroniza sola cada vez que tienes wifi o datos, al abrir la app y unos segundos después de cada cambio.
-          </Txt>
-          <Button title="Sincronizar ahora" icon="upload" loading={st.state === 'syncing'} onPress={() => sync.syncNow()} />
-        </Card>
-
-        <SectionLabel>Gimnasio</SectionLabel>
-        <Row onPress={() => router.push('/mi-gym')}>
-          <View style={{ flex: 1 }}>
-            <Txt variant="bodyStrong">{sync.membership ? sync.membership.name : 'Unirme a mi gimnasio'}</Txt>
-            <Txt variant="caption">
-              {sync.membership
-                ? sync.membership.role === 'member' ? 'Miembro' : sync.membership.role === 'owner' ? 'Dueño · entrenador' : 'Entrenador'
-                : 'Con el código que te da tu entrenador'}
-            </Txt>
-          </View>
-          <Icon name="right" color={colors.inkMuted} />
-        </Row>
-
-        <View style={{ padding: spacing[4], gap: spacing[2] }}>
-          <Button
-            title="Cerrar sesión"
-            variant="ghost"
-            onPress={() =>
-              ask(
-                '¿Cerrar sesión?',
-                st.pending > 0
-                  ? `Hay ${st.pending} cambios que todavía no subieron (sin conexión). Si cierras sesión ahora se pierden.`
-                  : 'Tus datos quedan guardados en la nube y este celular queda limpio. Para verlos otra vez, inicia sesión.',
-                'Cerrar sesión',
-                async () => {
-                  await sync.signOut();
-                  await reload();
-                  router.replace('/');
-                },
-                { destructive: true },
-              )
-            }
-            style={{ alignSelf: 'flex-start' }}
-          />
-          <Button
-            title="Borrar mi cuenta"
-            variant="ghost"
-            icon="trash"
-            onPress={() =>
-              ask(
-                '¿Borrar tu cuenta?',
-                'Se borra de la nube TODO: entrenos, rutinas, medidas, fotos y logros, y sales de tu gimnasio. No se puede deshacer. Si quieres conservar algo, exporta un respaldo antes (Ajustes → Respaldo).',
-                'Continuar',
-                () =>
-                  ask('Última confirmación', `Se borra para siempre la cuenta ${sync.session?.user.email}.`, 'Borrar para siempre', async () => {
-                    try {
-                      await sync.deleteAccount();
-                      await reload();
-                      router.replace('/');
-                    } catch (e) {
-                      notify('No se pudo borrar', (e as Error).message);
-                    }
-                  }, { destructive: true }),
-                { destructive: true },
-              )
-            }
-            style={{ alignSelf: 'flex-start' }}
-          />
-        </View>
-      </ScrollView>
-    );
-  }
+  // Con sesión ya no hay nada que hacer aquí: la nube y los datos viven en Mis datos.
+  if (sync.session && !busy) return <Redirect href="/ajustes/datos" />;
 
   // ─────────── Sin sesión: crear cuenta o entrar ───────────
   const valid = /.+@.+\..+/.test(email.trim()) && password.length >= (mode === 'crear' ? 8 : 6) && (mode === 'entrar' || name.trim().length >= 2);
   return (
-    <ScrollView contentContainerStyle={{ padding: spacing[4], gap: spacing[4], paddingBottom: insets.bottom + spacing[8] }} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={{ ...column, padding: spacing[4], gap: spacing[4], paddingBottom: insets.bottom + spacing[8] }} keyboardShouldPersistTaps="handled">
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing[3] }}>
         <LogoMark size={44} />
         <View style={{ flex: 1 }}>
