@@ -97,6 +97,7 @@ export default function MiGym() {
           <View style={{ gap: spacing[2] }}>
             <Button title="Ver mis miembros" variant="primary" icon="group" onPress={() => router.push('/equipo')} />
             <Button title="Ejercicios y videos del gimnasio" icon="video" onPress={() => router.push('/biblioteca')} />
+            <Button title="Plantillas de alimentación" icon="food" onPress={() => router.push('/plan/plantillas')} />
             {m.role === 'owner' ? <Button title="Actividad del gimnasio" icon="history" onPress={() => router.push('/actividad')} /> : null}
           </View>
         ) : (

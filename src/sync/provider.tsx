@@ -13,6 +13,7 @@ import { deleteLocalPhotoFiles, syncPhotos } from './photos';
 import { mediaPaths } from '@/data/exercises';
 import { clearCatalog, loadCatalog, syncBase, syncCatalog } from '@/gym/catalog';
 import { deleteLocalGymMedia, prefetchGymMedia, pruneGymMedia } from '@/gym/media';
+import { clearDraft } from '@/nutrition/draft';
 import { clearNutrition, syncNutrition } from '@/nutrition/state';
 import { cancelAllReminders } from '@/state/reminders';
 import { cloud, friendlyError, supabase, supabaseFiles, supabaseTransport } from './supabase';
@@ -293,6 +294,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     await wipeLocal(db);
     clearCatalog();
     clearNutrition();
+    clearDraft();
     setIsAdmin(false);
     setMembership(null);
     setDisplayName('');
@@ -312,6 +314,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       await wipeLocal(db);
       clearCatalog();
     clearNutrition();
+    clearDraft();
     setIsAdmin(false);
       setMembership(null);
       setDisplayName('');
@@ -339,6 +342,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     await wipeLocal(db);
     clearCatalog();
     clearNutrition();
+    clearDraft();
     setIsAdmin(false);
     setMembership(null);
     setDisplayName('');

@@ -1,5 +1,6 @@
 // Gimnasio de prueba para el Supabase falso: un equipo completo con historial, para probar cada rol
 // sin tener que registrar tres personas a mano. Solo existe en la memoria de scripts/fake-supabase.ts.
+import { DEMO_PLAN } from './demo-plan';
 import { randomUUID } from 'node:crypto';
 
 import type { TestServer } from './pg-server';
@@ -61,6 +62,9 @@ export async function seedDemo(pg: TestServer, ids: Record<keyof typeof DEMO_USE
   const until = new Date(now - 5 * 3600000 + 20 * DAY).toISOString().slice(0, 10);
   await pg.rpc(ids.entrenador, 'trainer_set_nutrition_access', { p_member: ids.miembro, p_enabled: true, p_until: until, p_note: 'Pagó por fuera' });
   await ready(ids.miembro, t);
+  // Su plan ya enviado, y el mismo guardado como plantilla del gimnasio.
+  await pg.rpc(ids.entrenador, 'trainer_save_nutrition_plan', { p_member: ids.miembro, p_plan: DEMO_PLAN });
+  await pg.rpc(ids.entrenador, 'trainer_save_nutrition_plan', { p_member: null, p_plan: { ...DEMO_PLAN, name: 'Bajar grasa 2.200', notes: '' } });
   await pg.rpc(ids.entrenador, 'trainer_save_routine', {
     p_member: ids.miembro,
     p_routine: {

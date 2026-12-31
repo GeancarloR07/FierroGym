@@ -13,6 +13,10 @@ export const colors = {
   brasaTenue: '#3A1A0E', // sugerencias / serie completada
   oro: '#F4C430', // solo récords
   descanso: '#7FB2E5', // temporizador
+  // Semáforo de la alimentación (total del plan frente a la meta). Siempre con texto al lado, nunca solo el color:
+  bien: '#8CC084',
+  casi: '#DFA35B',
+  lejos: '#F0766B',
   // Derivados para estados (no son colores nuevos de marca):
   brasaPress: '#E04A12', // brasa presionado
   oroTenue: '#3A2E0A', // fondo de la tarjeta de récord

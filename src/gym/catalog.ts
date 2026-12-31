@@ -1,6 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { setBaseMedia, setGymCatalog, setHiddenMedia, type GymExerciseRow, type MediaRow } from '@/data/exercises';
+import { setGymFoods, type GymFoodRow } from '@/data/foods';
 import { getHiddenMedia, setHideMedia } from '@/db/repo';
 import { getLocal, setLocal } from '@/sync/engine';
 import { notifyRemoteChange } from '@/sync/events';
@@ -8,13 +9,15 @@ import { notifyRemoteChange } from '@/sync/events';
 // Biblioteca del gimnasio: se baja de la nube y se guarda en el celular, así funciona sin señal.
 
 type Meta = { gymId: string; gymName: string; demoMedia: boolean; rev: number; mine?: MediaRow[] };
-type Remote = { gym_id: string; gym_name: string; rev: number; demo_media: boolean; rows: GymExerciseRow[] | null; mine?: MediaRow[] } | null;
+type Remote = { gym_id: string; gym_name: string; rev: number; demo_media: boolean; rows: GymExerciseRow[] | null; foods?: GymFoodRow[] | null; mine?: MediaRow[] } | null;
 
 /** Al abrir la app: aplica lo que ya está guardado en el celular. */
 export async function loadCatalog(db: SQLiteDatabase) {
   setHiddenMedia(await getHiddenMedia(db));
   const base = await db.getAllAsync<{ data: string }>('SELECT data FROM base_media');
   setBaseMedia(base.map((r) => JSON.parse(r.data)));
+  const foods = await db.getAllAsync<{ data: string }>('SELECT data FROM gym_foods');
+  setGymFoods(foods.map((r) => JSON.parse(r.data)));
   const meta = await readMeta(db);
   if (!meta) {
     setGymCatalog(null);
@@ -40,8 +43,10 @@ export async function syncCatalog(db: SQLiteDatabase, fetch: (since: number) => 
   if (!res) {
     if (!meta) return false;
     await db.runAsync('DELETE FROM gym_catalog');
+    await db.runAsync('DELETE FROM gym_foods');
     await setLocal(db, 'sync_catalog', null);
     setGymCatalog(null);
+    setGymFoods([]);
     return true;
   }
   // Cambió de gimnasio: se baja la lista completa del nuevo.
@@ -50,9 +55,12 @@ export async function syncCatalog(db: SQLiteDatabase, fetch: (since: number) => 
   const same = meta && JSON.stringify(meta) === JSON.stringify(next);
   if (res.rows) {
     const rows = res.rows;
+    const foods = res.foods ?? []; // una nube sin la migración 0009 todavía no los manda
     await db.withTransactionAsync(async () => {
       await db.runAsync('DELETE FROM gym_catalog');
       for (const r of rows) await db.runAsync('INSERT INTO gym_catalog (exercise_id, data) VALUES (?, ?)', r.exercise_id, JSON.stringify(r));
+      await db.runAsync('DELETE FROM gym_foods');
+      for (const f of foods) await db.runAsync('INSERT INTO gym_foods (food_id, data) VALUES (?, ?)', f.food_id, JSON.stringify(f));
     });
   }
   await setLocal(db, 'sync_catalog', JSON.stringify(next));
@@ -90,4 +98,5 @@ export function clearCatalog() {
   setGymCatalog(null);
   setBaseMedia([]);
   setHiddenMedia([]);
+  setGymFoods([]);
 }

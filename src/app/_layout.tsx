@@ -141,6 +141,14 @@ export default function RootLayout() {
                 <Stack.Screen name="ajustes/videos" options={{ title: 'Videos ocultos' }} />
                 <Stack.Screen name="miembro/alimentacion" options={{ title: 'Alimentación' }} />
                 <Stack.Screen name="nutricion/datos" options={{ title: 'Mis datos' }} />
+                <Stack.Screen name="nutricion/plan" options={{ title: 'Mi plan' }} />
+                <Stack.Screen name="plan/index" options={{ title: 'Plan' }} />
+                <Stack.Screen name="plan/metas" options={{ title: 'Metas del día' }} />
+                <Stack.Screen name="plan/comida" options={{ title: 'Comida' }} />
+                <Stack.Screen name="plan/alimentos" options={{ title: 'Agregar alimentos', presentation: 'modal' }} />
+                <Stack.Screen name="plan/alimento" options={{ title: 'Alimento propio', presentation: 'modal' }} />
+                <Stack.Screen name="plan/suplementos" options={{ title: 'Suplementos' }} />
+                <Stack.Screen name="plan/plantillas" options={{ title: 'Plantillas' }} />
                 <Stack.Screen name="miembro/video" options={{ title: 'Video para el miembro' }} />
                 <Stack.Screen name="miembro/rutina" options={{ title: 'Rutina para el miembro' }} />
                 <Stack.Screen name="biblioteca/index" options={{ title: 'Ejercicios del gimnasio' }} />

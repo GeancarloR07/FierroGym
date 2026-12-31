@@ -1,11 +1,11 @@
-import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AccessSheet } from '@/components/access-sheet';
 import { Button, Card, SectionLabel, Txt } from '@/components/ui';
-import { ACTIVITIES, ageOf, bogotaDay, dayText, diffDays, goalTitle, isActive, type Intake, type StaffAccess } from '@/lib/nutrition';
+import { ACTIVITIES, ageOf, bogotaDay, dayText, diffDays, goalTitle, isActive, slotName, sortMeals, thousands, type Intake, type NutritionPlan, type StaffAccess } from '@/lib/nutrition';
 import { formatNumber } from '@/lib/units';
 import { cachedNutrition, rememberNutrition, type MemberNutrition } from '@/nutrition/member';
 import { cachedMember } from '@/state/member-cache';
@@ -75,6 +75,7 @@ export default function AlimentacionMiembro() {
           <Txt style={{ color: colors.inkMuted }}>La app se los pide en la pestaña Nutrición: estatura, objetivo, alergias y horarios.</Txt>
         </Card>
       ) : null}
+      {active && (d.consent || d.plan) ? <PlanCard plan={d.plan} first={first} today={today} onOpen={() => router.push({ pathname: '/plan', params: { member } })} /> : null}
       {d.intake ? <IntakeCard intake={d.intake} kg={d.weights?.at(-1)?.kg ?? null} first={first} /> : null}
 
       <AccessSheet
@@ -89,6 +90,32 @@ export default function AlimentacionMiembro() {
         }}
       />
     </ScrollView>
+  );
+}
+
+function PlanCard({ plan, first, today, onOpen }: { plan: NutritionPlan | null; first: string; today: string; onOpen: () => void }) {
+  return (
+    <>
+      <SectionLabel>Plan</SectionLabel>
+      <Card style={{ marginHorizontal: spacing[4] }}>
+        {plan ? (
+          <>
+            <View style={{ gap: 2 }}>
+              <Txt variant="bodyStrong">{plan.name}</Txt>
+              <Txt>{thousands(plan.kcal)} calorías · {plan.protein_g} g de proteína</Txt>
+              <Txt style={{ color: colors.inkMuted }}>{sortMeals(plan.meals).map((m) => slotName(m.slot)).join(', ')}</Txt>
+              <Txt variant="caption">Lo hizo {plan.author_name || 'el equipo'} · cambió el {dayText(bogotaDay(Date.parse(plan.updated_at)), today)}</Txt>
+            </View>
+            <Button title="Editar el plan" icon="edit" style={{ backgroundColor: colors.acero }} onPress={onOpen} />
+          </>
+        ) : (
+          <>
+            <Txt>{first} ya envió sus datos y está esperando su plan. La app te sugiere las metas y suma las calorías por ti.</Txt>
+            <Button title="Armar el plan" variant="primary" onPress={onOpen} />
+          </>
+        )}
+      </Card>
+    </>
   );
 }
 

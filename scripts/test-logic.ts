@@ -1,7 +1,12 @@
 // Pruebas de la lógica pura (sin teléfono): npx tsx scripts/test-logic.ts
 import assert from 'node:assert/strict';
 
-import { addMonths, bogotaDay, compliance, dayText, diffDays, isActive, mondayOf, nutritionAlerts, type NutritionOverview } from '../src/lib/nutrition';
+import { FOODS, getFood, searchFoods, setGymFoods } from '../src/data/foods';
+import {
+  addMonths, allergenWarnings, bogotaDay, bumpPortion, changeGoal, compliance, dayText, dayTotals, defaultPortion, diffDays, fitOf, goalWarnings, inMeasure, isActive, kcalOf, mayBeAllergen, measureText, mondayOf, newDraft,
+  nutritionAlerts, portionText, readyDraft, restingKcal, sortMeals, suggestFor, suggestGoals, suggestRest, timeText, unevenOptions, type Food, type NutritionOverview, type PlanMeal,
+} from '../src/lib/nutrition';
+import { DEMO_PLAN } from './demo-plan';
 import { bucketOf, resolveMedia } from '../src/lib/media';
 import { cardioLine, cardioMinutes, correctWatch, elapsedOf, formatStopwatch, MAX_CARDIO_S, minutesByWeek, sessionLine, shouldRing, startWatch, untilGoal } from '../src/lib/cardio';
 import { DEFAULT_GYM, solvePlates, type GymConfig } from '../src/lib/plates';
@@ -511,6 +516,112 @@ test('Alimentación: lo que se le avisa al entrenador', () => {
   assert.deepEqual(on({ points7: 0, days7: 2 }), [], 'muy pronto para regañar');
   assert.deepEqual([on({ consent: false }), on({ has_plan: false, meals: 0 })], [['Faltan sus datos de alimentación'], ['Falta su plan de alimentación']]);
   assert.deepEqual([compliance(null, 4, 7), compliance(5, 0, 7), compliance(40, 4, 7)], [null, null, 100]);
+});
+test('Alimentación: la calculadora da metas razonables para cada objetivo', () => {
+  const leo = { kg: 80, cm: 176, age: 30, sex: 'm' as const, activity: 'ligera' as const };
+  assert.equal(restingKcal(leo), 1755); // Mifflin-St Jeor: 10·80 + 6,25·176 − 5·30 + 5
+  assert.equal(restingKcal({ kg: 60, cm: 165, age: 30, sex: 'f' }), 1320);
+  const bajar = suggestGoals({ ...leo, goal: 'bajar' });
+  assert.deepEqual([bajar.spend, bajar.kcal, bajar.protein_g], [2633, 2200, 160]);
+  const kcal = (['bajar', 'recomponer', 'mantener', 'subir'] as const).map((goal) => suggestGoals({ ...leo, goal }).kcal);
+  assert.deepEqual([...kcal].sort((a, b) => a - b), kcal, 'bajar < recomponer < mantener < subir');
+  // Para cualquier cuerpo: nunca por debajo del reposo ni de 1.200, y con proteína, grasa y sumas sanas (sin avisos).
+  for (const sex of ['m', 'f'] as const) for (const kg of [42, 55, 70, 95, 140]) for (const cm of [145, 165, 195]) for (const age of [16, 35, 70]) for (const goal of ['bajar', 'subir', 'mantener', 'recomponer'] as const) for (const activity of ['poca', 'alta'] as const) {
+    const g = suggestGoals({ kg, cm, age, sex, goal, activity });
+    const w = goalWarnings(g, { kg, resting: g.resting - 25 }); // 25: por el redondeo a 50
+    assert.deepEqual([w.warnings, w.needsReason], [[], false], JSON.stringify({ sex, kg, cm, age, goal, activity, g }));
+  }
+});
+test('Alimentación: lo que hay que confirmar antes de guardar', () => {
+  const g = { kcal: 1000, protein_g: 250, carbs_g: 0, fat_g: 30 };
+  const w = goalWarnings(g, { kg: 80, resting: 1755 });
+  assert.equal(w.needsReason, true);
+  assert.equal(w.warnings.length, 4, w.warnings.join(' | '));
+  assert.deepEqual(goalWarnings({ kcal: 2000, protein_g: 130, carbs_g: 235, fat_g: 60 }, {}), { needsReason: false, warnings: [] });
+});
+test('Alimentación: al mover una meta los carbohidratos cuadran el resto', () => {
+  const g = { kcal: 2000, protein_g: 130, carbs_g: 235, fat_g: 60 };
+  for (const [k, v] of [['kcal', 2300], ['protein_g', 160], ['fat_g', 80], ['carbs_g', 300]] as const) {
+    const n = changeGoal(g, k, v);
+    assert.equal(n[k], v);
+    assert.ok(Math.abs(kcalOf(n) - n.kcal) <= 4, `${k}: ${kcalOf(n)} y ${n.kcal}`);
+  }
+  assert.equal(changeGoal(g, 'fat_g', 400).carbs_g, 0, 'nunca negativos');
+  assert.deepEqual([suggestRest(g).kcal, suggestRest(g).protein_g], [1800, 130]);
+});
+test('Alimentos: la base está completa y cada dato cuadra', () => {
+  assert.ok(FOODS.length >= 250, `${FOODS.length} alimentos`);
+  assert.equal(new Set(FOODS.map((f) => f.id)).size, FOODS.length, 'sin repetidos');
+  assert.equal(new Set(FOODS.map((f) => f.name)).size, FOODS.length, 'sin nombres repetidos');
+  for (const f of FOODS) {
+    assert.ok(/^[a-z0-9-]{1,60}$/.test(f.id), f.id);
+    assert.ok(f.measures.length && f.measures.every((m) => m.g > 0 && m.g <= 1000 && m.u.length <= 30), `${f.name}: medida casera`);
+    assert.ok([f.kcal, f.protein, f.carbs, f.fat, f.fiber].every((n) => Number.isFinite(n) && n >= 0) && f.kcal <= 900 && f.protein + f.carbs + f.fat <= 101, `${f.name}: valores`);
+    // Las calorías salen de lo que trae. Con margen por la fibra, el alcohol y el redondeo.
+    const k = 4 * f.protein + 4 * f.carbs + 9 * f.fat;
+    const alcohol = /cerveza|vino|aguardiente|ron|whisky|tequila/i.test(f.name);
+    assert.ok(alcohol || Math.abs(k - f.kcal) <= Math.max(25, f.kcal * 0.25) + 2 * f.fiber, `${f.name}: dice ${f.kcal} y suma ${Math.round(k)}`);
+  }
+});
+test('Alimentos: se busca sin tildes, y los del gimnasio salen primero', () => {
+  assert.equal(searchFoods('platano', null)[0].name.toLowerCase().startsWith('plátano'), true);
+  assert.ok(searchFoods('arroz blanco', null).some((f) => f.id === 'arroz-blanco'));
+  assert.ok(searchFoods('', 'Granos').every((f) => f.group === 'Granos'));
+  assert.deepEqual(searchFoods('xyzw', null), []);
+  const own = { food_id: 'f-1', name: 'Arepa de la casa', grp: 'Panes y arepas', kcal: 210, protein: 5, carbs: 42, fat: 2, fiber: 0, measure: 'arepa', measure_g: 90, hidden: false };
+  setGymFoods([own]);
+  assert.equal(searchFoods('arepa', null)[0].id, 'f-1');
+  setGymFoods([{ ...own, hidden: true }]);
+  assert.ok(!searchFoods('arepa', null).some((f) => f.id === 'f-1'));
+  assert.equal(getFood('f-1')?.name, 'Arepa de la casa', 'los planes viejos lo siguen mostrando');
+  setGymFoods([]);
+});
+test('Alimentos: porciones en medidas de la casa', () => {
+  assert.deepEqual([measureText(1, 'taza'), measureText(0.5, 'taza'), measureText(1.5, 'cucharada'), measureText(2, 'huevo'), measureText(3, 'porción'), measureText(2, 'arepa mediana')],
+    ['1 taza', '½ taza', '1½ cucharadas', '2 huevos', '3 porciones', '2 arepas mediana'].map((x) => x.replace('arepas mediana', 'arepas medianas')));
+  const huevo = getFood('huevo')!;
+  const p = defaultPortion(huevo);
+  assert.deepEqual(p, { id: 'huevo', g: 50, q: 1, u: 'huevo' });
+  assert.equal(portionText(bumpPortion(p, 1, huevo)), '1½ huevos · 75 g');
+  let x = p;
+  for (let i = 0; i < 6; i++) x = bumpPortion(x, -1, huevo);
+  assert.equal(x.q, 0.25, 'nunca llega a cero');
+  assert.deepEqual([bumpPortion({ id: 'x', g: 100 }, 1, undefined).g, bumpPortion({ id: 'x', g: 10 }, -1, undefined).g, bumpPortion({ id: 'x', g: 5 }, 1, undefined).g], [110, 5, 20]);
+  assert.deepEqual(inMeasure({ id: 'huevo', g: 110 }, 'huevo', huevo), { id: 'huevo', g: 113, q: 2.25, u: 'huevo' });
+  assert.deepEqual(inMeasure(p, null, huevo), { id: 'huevo', g: 50 });
+});
+test('Alimentación: los totales del plan, y si las opciones dan parecido', () => {
+  const meals = DEMO_PLAN.meals as PlanMeal[];
+  const t = dayTotals(meals, getFood);
+  assert.deepEqual([fitOf(t.kcal, DEMO_PLAN.kcal), fitOf(t.protein, DEMO_PLAN.protein_g), fitOf(t.carbs, DEMO_PLAN.carbs_g), fitOf(t.fat, DEMO_PLAN.fat_g)], ['bien', 'bien', 'bien', 'bien']);
+  assert.deepEqual([fitOf(108, 100), fitOf(84, 100), fitOf(0, 0)], ['casi', 'lejos', 'bien']);
+  for (const m of meals) assert.deepEqual(unevenOptions(m, getFood), [], m.slot);
+  assert.deepEqual(unevenOptions({ slot: 'cena', options: [{ foods: [{ id: 'arroz-blanco', g: 300 }] }, { foods: [{ id: 'arroz-blanco', g: 100 }] }, { foods: [] }] }, getFood), [1]);
+  assert.equal(dayTotals([{ slot: 'cena', options: [{ foods: [{ id: 'ya-no-existe', g: 300 }] }] }], getFood).kcal, 0);
+});
+test('Alimentación: el plan nuevo ya viene con metas, y se manda sin lo vacío', () => {
+  const body = { kg: 80, cm: 176, age: 30, sex: 'm' as const, activity: 'ligera' as const };
+  const d = newDraft(body, 'bajar');
+  assert.equal(d.kcal, suggestFor(body, 'bajar')!.kcal);
+  assert.equal(suggestFor({ ...body, kg: null }, 'bajar'), null, 'sin peso no se inventa');
+  assert.ok(newDraft(null, 'bajar').kcal >= 1200);
+  assert.deepEqual(readyDraft(d).meals, []);
+  const ready = readyDraft({ ...d, meals: [{ slot: 'cena', time: '20:00', options: [{ foods: [] }, { foods: [{ id: 'huevo', g: 50 }] }] }, { slot: 'desayuno', time: '07:00', options: [{ foods: [{ id: 'huevo', g: 50 }] }] }] });
+  assert.deepEqual([ready.name, ready.meals.map((m) => [m.slot, m.options.length])], ['Bajar grasa · 2.200', [['desayuno', 1], ['cena', 1]]]);
+  assert.deepEqual(sortMeals([{ slot: 'cena', options: [] }, { slot: 'post', time: '21:00', options: [] }, { slot: 'algo', options: [] }]).map((m) => m.slot), ['algo', 'cena', 'post']);
+  assert.deepEqual([timeText('07:05'), timeText('00:30'), timeText('12:00'), timeText('19:45')], ['7:05 a. m.', '12:30 a. m.', '12:00 p. m.', '7:45 p. m.']);
+});
+test('Alimentación: avisa si un alimento puede chocar con una alergia', () => {
+  const food = (name: string, group: string) => ({ name, group }) as Food;
+  assert.equal(mayBeAllergen('Maní', food('Crema de maní', 'Frutos secos y semillas')), true);
+  assert.equal(mayBeAllergen('mariscos', food('Camarones', 'Pescados y mariscos')), true);
+  assert.equal(mayBeAllergen('soy alérgica a la lactosa', food('Queso campesino', 'Lácteos y quesos')), true);
+  assert.equal(mayBeAllergen('Mariscos', food('Pechuga de pollo', 'Carnes y pollo')), false);
+  assert.equal(mayBeAllergen('ninguna', food('Huevo', 'Huevos')), false);
+  assert.equal(mayBeAllergen(null, food('Huevo', 'Huevos')), false);
+  assert.deepEqual(allergenWarnings(DEMO_PLAN.meals as PlanMeal[], 'Maní', getFood), [{ slot: 'desayuno', names: ['Maní'] }]);
+  assert.deepEqual(allergenWarnings(DEMO_PLAN.meals as PlanMeal[], 'Mariscos', getFood), [], 'el atún no es marisco');
+  assert.equal(mayBeAllergen('pescado', getFood('atun-agua')!), true);
 });
 
 console.log(`\n${passed} pruebas pasaron`);

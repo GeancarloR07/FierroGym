@@ -108,3 +108,8 @@ En el computador, el menú va a la izquierda y el contenido no pasa de 680 px (`
 | **Jakob** | Una sola casilla de autorización, donde uno la espera: al final, junto al botón de enviar. |
 | **Efecto por defecto** | Activar ya viene en "1 mes" y dice la fecha exacta en que termina (`components/access-sheet.tsx`). |
 | **Von Restorff** | En Equipo solo se resalta lo que pide acción: vence en 3 días, falta su plan, cumplió poco. |
+| **Efecto por defecto** | Un plan nuevo ya trae las metas calculadas con los datos de la persona y las tres comidas de siempre: solo se llena (`app/plan/index.tsx`). |
+| **Tesler (la complejidad la carga la app)** | Al mover las calorías, la proteína o la grasa, los carbohidratos se cuadran solos. Los totales se suman solos y dicen "Faltan 320", no solo un color. |
+| **Modelo mental** | Las porciones van como se sirven ("1 taza", "2 huevos") y los gramos quedan al lado. |
+| **Prevención de errores** | Si un alimento puede chocar con una alergia, se avisa al buscarlo, en la comida y antes de enviar. Menos de 1.200 calorías pide el motivo. |
+| **Control y deshacer** | Lo que el entrenador va armando queda guardado en su celular: si entra una llamada, sigue donde iba, y puede descartarlo. |
