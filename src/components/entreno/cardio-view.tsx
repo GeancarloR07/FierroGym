@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BigStepper } from '@/components/big-stepper';
+import { HideVideoRow } from '@/components/exercise-media';
 import { MiniStepper } from '@/components/mini-stepper';
 import { RestBar } from '@/components/rest-bar';
 import { afterClose, Sheet } from '@/components/sheet';
@@ -182,6 +183,7 @@ export function CardioView(props: {
         <Divider />
         {set?.done ? <LinkRow icon="undo" title="Sumarle más tiempo" onPress={() => { props.onCloseMenu(); props.onUndo(set); }} /> : null}
         <LinkRow icon="play" title="Ver cómo se hace" onPress={() => leave(() => router.push({ pathname: '/ejercicio/[id]', params: { id: ex.id } }))} />
+        <HideVideoRow id={ex.id} onDone={props.onCloseMenu} />
         <LinkRow icon="note" title={props.note ? 'Cambiar la nota' : 'Escribir una nota'} onPress={() => leave(() => setEditingNote(true))} />
         <LinkRow icon="trash" title="Quitar este cardio de hoy" onPress={() => leave(props.onRemove)} />
       </Sheet>

@@ -187,6 +187,34 @@ async function main() {
     await engine.syncOnce(A, transportFor(ana), ana);
   });
 
+  await test('Videos: ocultar viaja a un celular nuevo; el video del entrenador solo le llega a quien eligió', async () => {
+    const catalog = require('../src/gym/catalog') as typeof import('../src/gym/catalog');
+    const data = require('../src/data/exercises') as typeof import('../src/data/exercises');
+    await catalog.hideMedia(A, '0043', true);
+    await engine.syncOnce(A, transportFor(ana), ana);
+    const gymId = (await server.rpc<{ gym_id: string }>(coach, 'my_gym')).gym_id;
+    const path = `${gymId}/0025/1733500000001-abc123.mp4`;
+    await server.rpc(coach, 'trainer_set_member_media', { p_members: `{${ana}}`, p_exercise_id: '0025', p_patch: { video_path: path } });
+
+    const nuevo = await phone();
+    await engine.syncOnce(nuevo, transportFor(ana), ana);
+    await catalog.syncCatalog(nuevo, (since) => server.rpc(ana, 'gym_catalog', { p_since: since }));
+    await catalog.syncBase(nuevo, (since) => server.rpc(ana, 'base_catalog', { p_since: since }));
+    assert.equal(data.mediaFor('0043', 0).source, 'oculto');
+    assert.deepEqual([data.mediaFor('0025', 0).source, data.mediaFor('0025', 0).video?.path], ['persona', path]);
+
+    const delCoach = await phone();
+    await catalog.syncCatalog(delCoach, (since) => server.rpc(coach, 'gym_catalog', { p_since: since }));
+    assert.equal(data.mediaFor('0025', 0).source, 'gif', 'a los demás no les llega');
+
+    await server.rpc(coach, 'trainer_clear_member_media', { p_members: `{${ana}}`, p_exercise_id: '0025' });
+    await catalog.syncCatalog(nuevo, (since) => server.rpc(ana, 'gym_catalog', { p_since: since }));
+    assert.equal(data.mediaFor('0025', 0).source, 'gif');
+    await catalog.hideMedia(A, '0043', false);
+    await engine.syncOnce(A, transportFor(ana), ana);
+    catalog.clearCatalog();
+  });
+
   await test('El entrenador ve el progreso de Ana tal como entrenó', async () => {
     const o = await server.rpc<{ name: string; last_28: number; weekly_goal: number; unit: string }[]>(coach, 'gym_overview');
     const a = o.find((x) => x.name === 'Ana')!;

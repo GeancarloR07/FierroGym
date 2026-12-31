@@ -1,27 +1,27 @@
-import * as ImagePicker from 'expo-image-picker';
-import { Image } from 'expo-image';
-import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useVideoPlayer, VideoView } from 'expo-video';
-import { useCallback, useState } from 'react';
-import { Platform, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { useState } from 'react';
+import { ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { GymVideo } from '@/components/gym-video';
-import { Button, Card, Chip, Icon, Row, Txt } from '@/components/ui';
-import { baseExercise, BODY_PARTS, currentGym, demoMediaOn, getExercise, gifUrl, gymRow, thumbFor } from '@/data/exercises';
+import { MediaBox } from '@/components/exercise-media';
+import { LocalVideo } from '@/components/gym-video';
+import { MemberPicker } from '@/components/member-picker';
+import { Button, Card, Chip, Row, Txt } from '@/components/ui';
+import { useNewVideo, VideoButtons } from '@/components/video-picker';
+import { baseExercise, baseMedia, BODY_PARTS, currentGym, demoMediaOn, getExercise, gymRow } from '@/data/exercises';
 import { syncCatalog } from '@/gym/catalog';
-import { newMediaPath, removeGymFiles, uploadGymFile, VIDEO_LIMITS, videoExt } from '@/gym/media';
+import { removeGymFiles, uploadExerciseVideo } from '@/gym/media';
 import { ask, notify } from '@/lib/ask';
+import { resolveMedia } from '@/lib/media';
 import type { ExerciseKind } from '@/lib/rest';
-import { takeRecorded } from '@/state/recorded-store';
 import { notifyRemoteChange } from '@/sync/events';
 import { cloud, friendlyError } from '@/sync/supabase';
 import { colors, fonts, radius, spacing, TOUCH } from '@/theme';
 
 const KINDS: { key: ExerciseKind; label: string }[] = [
-  { key: 'comp', label: 'Compuesto' },
-  { key: 'iso', label: 'Aislamiento' },
+  { key: 'comp', label: 'Varios músculos' },
+  { key: 'iso', label: 'Un solo músculo' },
   { key: 'cardio', label: 'Cardio' },
 ];
 
@@ -47,73 +47,43 @@ export default function EditarEjercicio() {
   const [bodyPart, setBodyPart] = useState(row?.body_part ?? (isNew ? 'Piernas' : null));
   const [equipment, setEquipment] = useState(row?.equipment ?? (isNew ? 'Máquina' : ''));
   const [hidden, setHidden] = useState(row?.hidden ?? false);
-  const [newVideo, setNewVideo] = useState<string | null>(null);
+  const picker = useNewVideo();
+  const newVideo = picker.uri;
+  const [mediaOff, setMediaOff] = useState(row?.media_off ?? false);
+  const [onlySome, setOnlySome] = useState(false);
+  const [members, setMembers] = useState<string[]>([]);
   const [removeVideo, setRemoveVideo] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [createdId, setCreatedId] = useState<string | null>(null); // si falla la subida, no se crea dos veces
-
-  // Al volver de grabar, el video llega aquí (sin guardar todavía).
-  useFocusEffect(
-    useCallback(() => {
-      const uri = takeRecorded();
-      if (uri) {
-        setNewVideo(uri);
-        setRemoveVideo(false);
-      }
-    }, []),
-  );
 
   if (!gym || (!isNew && !ex)) {
     return <Txt style={{ padding: spacing[6], color: colors.inkMuted }}>Ejercicio no encontrado o sin gimnasio.</Txt>;
   }
 
   const kindNow = kind ?? base?.kind ?? 'comp';
-  const hasVideo = !removeVideo && (!!newVideo || !!ex?.video);
+  // Lo que verían los miembros con lo que hay elegido ahora (sin contar el video nuevo).
+  const shown = resolveMedia({
+    hidden: false,
+    mine: null,
+    gym: { video_path: removeVideo ? null : (row?.video_path ?? null), poster_path: row?.poster_path ?? null, media_off: mediaOff },
+    base: isNew ? null : baseMedia(id),
+    gif: demoMediaOn() && !!base?.media,
+  });
   const dirty =
     isNew ||
     !!newVideo ||
     removeVideo ||
+    mediaOff !== (row?.media_off ?? false) ||
     name.trim() !== (row?.name ?? (ex?.custom ? ex.name : '')) ||
     notes.trim() !== (row?.notes ?? '') ||
     kind !== (row?.kind ?? null) ||
     hidden !== (row?.hidden ?? false) ||
     (!!ex?.custom && (bodyPart !== row?.body_part || equipment.trim() !== (row?.equipment ?? '')));
 
-  async function pickFromGallery() {
-    const r = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['videos'],
-      allowsEditing: true, // en iPhone permite recortar
-      videoMaxDuration: VIDEO_LIMITS.seconds,
-      videoQuality: ImagePicker.UIImagePickerControllerQualityType.Medium, // en iPhone lo comprime
-    });
-    if (r.canceled || !r.assets[0]) return;
-    const a = r.assets[0];
-    if (a.duration && a.duration > (VIDEO_LIMITS.seconds + 1) * 1000) {
-      notify('Video muy largo', `Debe durar máximo ${VIDEO_LIMITS.seconds} segundos. Recórtalo o grábalo desde Fierro.`);
-      return;
-    }
-    if (a.fileSize && a.fileSize > VIDEO_LIMITS.maxBytes) {
-      notify('Video muy pesado', 'Grábalo desde Fierro: queda en 2 a 4 MB y carga rápido en cualquier celular.');
-      return;
-    }
-    setNewVideo(a.uri);
-    setRemoveVideo(false);
-  }
-
-  async function poster(uri: string): Promise<string | null> {
-    if (Platform.OS === 'web') return null;
-    try {
-      const { getThumbnailAsync } = await import('expo-video-thumbnails');
-      return (await getThumbnailAsync(uri, { time: 1000, quality: 0.6 })).uri;
-    } catch {
-      return null;
-    }
-  }
-
   async function save() {
     setBusy('Guardando…');
     try {
-      const patch: Record<string, unknown> = { notes: notes.trim(), hidden };
+      const patch: Record<string, unknown> = { notes: notes.trim(), hidden, media_off: mediaOff };
       if (isNew || ex?.custom) {
         patch.name = name.trim();
         patch.body_part = bodyPart;
@@ -133,12 +103,12 @@ export default function EditarEjercicio() {
       }
       if (newVideo) {
         setBusy('Subiendo video…');
-        const vPath = newMediaPath(gym!.id, exerciseId, videoExt(newVideo));
-        const pUri = await poster(newVideo);
-        const pPath = pUri ? newMediaPath(gym!.id, exerciseId, 'jpg') : null;
-        await uploadGymFile(vPath, newVideo);
-        if (pUri && pPath) await uploadGymFile(pPath, pUri).catch(() => {});
-        toSave = { ...toSave, video_path: vPath, poster_path: pUri && pPath ? pPath : null };
+        const files = await uploadExerciseVideo(gym!.id, exerciseId, newVideo);
+        if (onlySome) {
+          // Solo para los elegidos: el resto del gimnasio sigue viendo lo de siempre.
+          const r = await cloud.rpc<{ replaced: string[] }>('trainer_set_member_media', { p_members: members, p_exercise_id: exerciseId, p_patch: files });
+          await removeGymFiles(r.replaced ?? []);
+        } else toSave = { ...toSave, ...files, media_off: false };
       } else if (removeVideo) {
         toSave = { ...toSave, video_path: null, poster_path: null };
       }
@@ -187,56 +157,52 @@ export default function EditarEjercicio() {
         {/* 1. Video: lo más importante, arriba */}
         <View style={{ gap: spacing[2] }}>
           <Txt variant="label">Video</Txt>
-          <View style={styles.media}>
-            {newVideo && !removeVideo ? (
-              <LocalPreview uri={newVideo} />
-            ) : hasVideo && ex?.video ? (
-              <GymVideo path={ex.video.path} poster={ex.video.poster} label={`Video de ${ex.name}`} />
-            ) : demoMediaOn() && ex?.media ? (
-              <Image source={{ uri: gifUrl(ex) }} placeholder={thumbFor(ex.id)} cachePolicy="disk" contentFit="contain" style={{ width: '100%', aspectRatio: 1 }} />
-            ) : (
-              <View style={styles.empty}>
-                <Icon name="video" size={36} color={colors.inkMuted} />
-                <Txt variant="caption">Sin video</Txt>
-              </View>
-            )}
-          </View>
-          <Txt variant="caption">
-            {newVideo && !removeVideo
-              ? 'Video nuevo: se sube cuando toques Guardar.'
-              : hasVideo
+          {newVideo ? (
+            <LocalVideo uri={newVideo} />
+          ) : (
+            <MediaBox id={id} media={shown} empty={mediaOff ? 'Sin video para todo el gimnasio.' : 'Graba cómo se hace en tu gimnasio.'} />
+          )}
+          <Txt variant="caption" style={{ textAlign: 'center' }}>
+            {newVideo
+              ? 'Así lo verán tus miembros. Se sube cuando toques Guardar.'
+              : shown.source === 'gimnasio'
                 ? `Video propio de ${gym.name}.`
-                : removeVideo
-                  ? 'Se quitará el video propio al guardar.'
-                  : demoMediaOn() && ex?.media
-                    ? 'Ahora se ve el GIF de demostración. Graba el de tu máquina para reemplazarlo.'
-                    : 'Graba cómo se hace en tu gimnasio.'}
+                : shown.source === 'base'
+                  ? 'Este es el video de Fierro. Graba el de tu máquina para reemplazarlo.'
+                  : shown.source === 'gif'
+                    ? 'Este es el GIF de demostración. Graba el de tu máquina para reemplazarlo.'
+                    : ''}
           </Txt>
-          <View style={{ flexDirection: 'row', gap: spacing[2] }}>
-            {Platform.OS !== 'web' ? (
-              <Button
-                title={hasVideo ? 'Grabar otro' : 'Grabar video'}
-                icon="video"
-                variant={hasVideo ? 'secondary' : 'primary'}
-                onPress={() => router.push('/biblioteca/grabar')}
-                style={{ flex: 1 }}
-              />
-            ) : null}
-            <Button title="De la galería" icon="gallery" variant="secondary" onPress={pickFromGallery} style={{ flex: 1 }} />
-          </View>
-          {hasVideo ? (
+          <VideoButtons again={!!newVideo || !!ex?.video} onPick={picker.pick} />
+          {newVideo ? (
+            <Button title="Descartar el video nuevo" icon="undo" variant="ghost" onPress={picker.clear} style={{ alignSelf: 'flex-start' }} />
+          ) : ex?.video && !removeVideo && !mediaOff ? (
+            <Button title="Quitar el video propio" icon="undo" variant="ghost" onPress={() => setRemoveVideo(true)} style={{ alignSelf: 'flex-start' }} />
+          ) : removeVideo ? (
+            <Button title="Dejar el video propio" icon="undo" variant="ghost" onPress={() => setRemoveVideo(false)} style={{ alignSelf: 'flex-start' }} />
+          ) : null}
+          {!newVideo && !isNew && (mediaOff || shown.source === 'gif' || shown.source === 'base') ? (
             <Button
-              title={newVideo ? 'Descartar el video nuevo' : 'Quitar el video propio'}
-              icon="undo"
+              title={mediaOff ? 'Volver a mostrar el video' : shown.source === 'gif' ? 'Quitar el GIF de este ejercicio' : 'Quitar el video de este ejercicio'}
+              icon={mediaOff ? 'undo' : 'hidden'}
               variant="ghost"
-              onPress={() => (newVideo ? setNewVideo(null) : setRemoveVideo(true))}
+              onPress={() => setMediaOff(!mediaOff)}
               style={{ alignSelf: 'flex-start' }}
             />
           ) : null}
-          <Txt variant="caption">
-            Consejo: de lado, que se vea el recorrido completo, buena luz. Máximo {VIDEO_LIMITS.seconds} s, sin sonido. Grabando desde Fierro pesa 2 a 4 MB.
-          </Txt>
         </View>
+
+        {/* ¿Para quién? Solo aparece cuando hay un video nuevo que guardar. */}
+        {newVideo && !isNew ? (
+          <View style={{ gap: spacing[2] }}>
+            <Txt variant="label">¿Para quién es el video?</Txt>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing[2] }}>
+              <Chip label="Todo el gimnasio" selected={!onlySome} onPress={() => setOnlySome(false)} />
+              <Chip label="Solo algunos miembros" selected={onlySome} onPress={() => setOnlySome(true)} />
+            </View>
+            {onlySome ? <MemberPicker selected={members} onChange={setMembers} /> : null}
+          </View>
+        ) : null}
 
         {/* 2. Nombre e indicaciones */}
         <View style={{ gap: spacing[1] }}>
@@ -314,9 +280,9 @@ export default function EditarEjercicio() {
       <View style={[styles.footer, { paddingBottom: insets.bottom + spacing[3] }]}>
         {busy ? <Txt variant="caption" style={{ textAlign: 'center' }}>{busy}</Txt> : null}
         <Button
-          title={isNew ? 'Crear ejercicio' : 'Guardar'}
+          title={isNew ? 'Crear ejercicio' : newVideo && onlySome ? (members.length ? `Guardar para ${members.length} ${members.length === 1 ? 'miembro' : 'miembros'}` : 'Escoge los miembros') : 'Guardar'}
           variant="primary"
-          disabled={!dirty || ((isNew || !!ex?.custom) && name.trim().length < 2)}
+          disabled={!dirty || ((isNew || !!ex?.custom) && name.trim().length < 2) || (!!newVideo && onlySome && !members.length)}
           loading={!!busy}
           onPress={save}
         />
@@ -325,22 +291,7 @@ export default function EditarEjercicio() {
   );
 }
 
-function LocalPreview({ uri }: { uri: string }) {
-  const player = useVideoPlayer(uri, (p) => {
-    p.loop = true;
-    p.muted = true;
-    p.play();
-  });
-  return (
-    <View style={{ width: '100%', aspectRatio: 3 / 4, backgroundColor: '#000' }}>
-      <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={false} />
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  media: { width: '100%', maxWidth: 380, alignSelf: 'center', borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.ink },
-  empty: { aspectRatio: 2, backgroundColor: colors.yunque, alignItems: 'center', justifyContent: 'center', gap: spacing[2] },
   input: {
     minHeight: TOUCH,
     color: colors.ink,

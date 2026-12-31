@@ -658,6 +658,21 @@ export async function getRestPrefs(db: SQLiteDatabase): Promise<Record<string, n
   return Object.fromEntries(rows.map((r) => [r.exercise_id, r.rest_seconds]));
 }
 
+/** Ejercicios cuyo video ocultó esta persona. */
+export async function getHiddenMedia(db: SQLiteDatabase): Promise<string[]> {
+  const rows = await db.getAllAsync<{ id: string }>('SELECT exercise_id AS id FROM exercise_prefs WHERE hide_media = 1 ORDER BY updated_at DESC');
+  return rows.map((r) => r.id);
+}
+
+export async function setHideMedia(db: SQLiteDatabase, exerciseId: string, hide: boolean) {
+  await db.runAsync(
+    `INSERT INTO exercise_prefs (exercise_id, hide_media, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(exercise_id) DO UPDATE SET hide_media = excluded.hide_media, updated_at = excluded.updated_at`,
+    exerciseId, hide ? 1 : 0, now(),
+  );
+  await track(db, 'exercise_prefs', exerciseId, 'update');
+}
+
 export async function setRestPref(db: SQLiteDatabase, exerciseId: string, seconds: number | null) {
   await db.runAsync(
     `INSERT INTO exercise_prefs (exercise_id, rest_seconds, updated_at) VALUES (?, ?, ?)

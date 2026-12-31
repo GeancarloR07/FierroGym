@@ -136,9 +136,12 @@ export default function RootLayout() {
                 <Stack.Screen name="ajustes/avisos" options={{ title: 'Descanso y avisos' }} />
                 <Stack.Screen name="ajustes/datos" options={{ title: 'Mis datos' }} />
                 <Stack.Screen name="miembro/[id]" options={{ title: '' }} />
+                <Stack.Screen name="ajustes/videos" options={{ title: 'Videos ocultos' }} />
+                <Stack.Screen name="miembro/video" options={{ title: 'Video para el miembro' }} />
                 <Stack.Screen name="miembro/rutina" options={{ title: 'Rutina para el miembro' }} />
                 <Stack.Screen name="biblioteca/index" options={{ title: 'Ejercicios del gimnasio' }} />
                 <Stack.Screen name="biblioteca/[id]" options={{ title: '' }} />
+                <Stack.Screen name="biblioteca/base" options={{ title: 'Catálogo base' }} />
                 <Stack.Screen name="biblioteca/grabar" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
                 <Stack.Screen name="actividad" options={{ title: 'Actividad del gimnasio' }} />
               </Stack>

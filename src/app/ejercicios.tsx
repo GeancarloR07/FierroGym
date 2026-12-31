@@ -14,10 +14,11 @@ import { colors, fonts, radius, spacing, TOUCH } from '@/theme';
 
 /**
  * Selector de ejercicios. Recibe `routineId` o `workoutId` y agrega lo elegido ahí.
+ * Con `one`, el primer toque escoge y vuelve (un solo ejercicio).
  * Con `cardio`, empieza un entreno de solo cardio. `part` = el grupo con el que abre.
  */
 export default function Ejercicios() {
-  const { routineId, workoutId, pick, cardio, part: startPart } = useLocalSearchParams<{ routineId?: string; workoutId?: string; pick?: string; cardio?: string; part?: string }>();
+  const { routineId, workoutId, pick, cardio, part: startPart, one } = useLocalSearchParams<{ one?: string;  routineId?: string; workoutId?: string; pick?: string; cardio?: string; part?: string }>();
   const db = useSQLiteContext();
   const insets = useSafeAreaInsets();
   const [q, setQ] = useState('');
@@ -33,8 +34,13 @@ export default function Ejercicios() {
   const pickedSet = useMemo(() => new Set(picked), [picked]);
 
   const toggle = useCallback((id: string) => {
+    if (one) {
+      sendToEditor([id]);
+      router.back();
+      return;
+    }
     setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
-  }, []);
+  }, [one]);
 
   async function add() {
     if (!picked.length) return;
@@ -56,7 +62,7 @@ export default function Ejercicios() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.carbon }}>
-      <Stack.Screen options={{ headerLeft: () => <IconButton name="close" label="Cerrar" onPress={() => router.back()} /> }} />
+      <Stack.Screen options={{ ...(one ? { title: 'Escoge el ejercicio' } : null), headerLeft: () => <IconButton name="close" label="Cerrar" onPress={() => router.back()} /> }} />
       <View style={styles.search}>
         <Icon name="search" color={colors.inkMuted} size={18} />
         <TextInput
@@ -89,7 +95,7 @@ export default function Ejercicios() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         contentContainerStyle={{ paddingBottom: insets.bottom + 100 }}
-        renderItem={({ item }) => <ExerciseRow ex={item} selected={pickedSet.has(item.id)} onToggle={toggle} />}
+        renderItem={({ item }) => <ExerciseRow ex={item} selected={pickedSet.has(item.id)} onToggle={toggle} single={!!one} />}
         ListEmptyComponent={
           <View style={{ padding: spacing[6] }}>
             <Txt style={{ color: colors.inkMuted }}>No encontramos “{q}”. Prueba en inglés o con el músculo.</Txt>
@@ -105,12 +111,12 @@ export default function Ejercicios() {
   );
 }
 
-const ExerciseRow = memo(function ExerciseRow({ ex, selected, onToggle }: { ex: Exercise; selected: boolean; onToggle: (id: string) => void }) {
+const ExerciseRow = memo(function ExerciseRow({ ex, selected, single, onToggle }: { ex: Exercise; selected: boolean; single: boolean; onToggle: (id: string) => void }) {
   return (
     <Tap
       onPress={() => onToggle(ex.id)}
-      accessibilityRole="checkbox"
-      accessibilityState={{ checked: selected }}
+      accessibilityRole={single ? 'menuitem' : 'checkbox'} // no 'button': adentro lleva el botón ⓘ
+      accessibilityState={single ? undefined : { checked: selected }}
       style={[styles.row, selected && { backgroundColor: colors.brasaTenue }]}
       pressedStyle={{ backgroundColor: selected ? colors.brasaTenue : colors.yunque }}>
       <ExerciseThumb id={ex.id} size={52} />
@@ -128,9 +134,11 @@ const ExerciseRow = memo(function ExerciseRow({ ex, selected, onToggle }: { ex: 
         color={colors.inkMuted}
         onPress={() => router.push({ pathname: '/ejercicio/[id]', params: { id: ex.id } })}
       />
-      <View style={[styles.check, selected && { backgroundColor: colors.brasa, borderColor: colors.brasa }]}>
-        {selected ? <Icon name="check" size={16} color={colors.onBrasa} /> : null}
-      </View>
+      {single ? null : (
+        <View style={[styles.check, selected && { backgroundColor: colors.brasa, borderColor: colors.brasa }]}>
+          {selected ? <Icon name="check" size={16} color={colors.onBrasa} /> : null}
+        </View>
+      )}
     </Tap>
   );
 });

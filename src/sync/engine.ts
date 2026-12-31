@@ -269,6 +269,7 @@ export async function wipeLocal(db: SQLiteDatabase) {
     await db.runAsync('DELETE FROM outbox');
     await db.runAsync('DELETE FROM synced_files');
     await db.runAsync('DELETE FROM gym_catalog');
+    await db.runAsync('DELETE FROM base_media');
     await db.runAsync('DELETE FROM settings');
   });
   notifyRemoteChange();

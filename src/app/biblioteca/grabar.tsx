@@ -1,10 +1,11 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { router, Stack } from 'expo-router';
-import { useVideoPlayer, VideoView } from 'expo-video';
+import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { LocalVideo } from '@/components/gym-video';
 import { Button, IconButton, Tap, Txt } from '@/components/ui';
 import { VIDEO_LIMITS } from '@/gym/media';
 import { setRecorded } from '@/state/recorded-store';
@@ -21,6 +22,9 @@ export default function Grabar() {
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [uri, setUri] = useState<string | null>(null);
+  /** 3, 2, 1… antes de grabar: tiempo para soltar el celular o avisar. */
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const { width } = useWindowDimensions();
 
   useEffect(() => {
     if (!recording) return;
@@ -28,6 +32,18 @@ export default function Grabar() {
     const t = setInterval(() => setSeconds(Math.min(VIDEO_LIMITS.seconds, Math.floor((Date.now() - started) / 1000))), 250);
     return () => clearInterval(t);
   }, [recording]);
+
+  useEffect(() => {
+    if (countdown == null) return;
+    if (countdown === 0) {
+      setCountdown(null);
+      start();
+      return;
+    }
+    Haptics.selectionAsync().catch(() => {});
+    const t = setTimeout(() => setCountdown(countdown - 1), 1000);
+    return () => clearTimeout(t);
+  }, [countdown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function start() {
     if (!cam.current) return;
@@ -72,23 +88,31 @@ export default function Grabar() {
         videoQuality="720p"
         videoBitrate={VIDEO_LIMITS.bitrate}
       />
+      {/* Lo que quede dentro del cuadro es lo que se ve en la app; lo de afuera, oscurecido. */}
+      <View style={[styles.guide, { pointerEvents: 'none' }]}>
+        <View style={styles.shade} />
+        <View style={[styles.square, { width, height: width }]}>
+          {countdown ? <Txt style={styles.countdown}>{countdown}</Txt> : null}
+        </View>
+        <View style={styles.shade} />
+      </View>
       <View style={[styles.top, { paddingTop: insets.top + spacing[2] }]}>
         {!recording ? <IconButton name="close" label="Cerrar" onPress={() => router.back()} /> : null}
-        <Txt style={styles.hint}>De lado, que se vea el recorrido completo. Máximo {VIDEO_LIMITS.seconds} s.</Txt>
+        <Txt style={styles.hint}>Que todo el movimiento quede dentro del cuadro. Máximo {VIDEO_LIMITS.seconds} s.</Txt>
       </View>
       <View style={[styles.bottom, { paddingBottom: insets.bottom + spacing[6] }]}>
         <Txt style={styles.timer}>
           0:{String(seconds).padStart(2, '0')} / 0:{VIDEO_LIMITS.seconds}
         </Txt>
         <Tap
-          onPress={recording ? () => cam.current?.stopRecording() : start}
+          onPress={recording ? () => cam.current?.stopRecording() : () => setCountdown(countdown == null ? 3 : null)}
           accessibilityRole="button"
-          accessibilityLabel={recording ? 'Detener grabación' : 'Empezar a grabar'}
+          accessibilityLabel={recording ? 'Detener grabación' : countdown != null ? 'Cancelar' : 'Empezar a grabar'}
           style={styles.shutter}>
           <View style={recording ? styles.stopIcon : styles.recIcon} />
         </Tap>
         <Txt variant="caption" style={{ color: colors.ink }}>
-          {recording ? 'Toca para terminar' : 'Toca para grabar'}
+          {recording ? 'Toca para terminar' : countdown != null ? 'Toca para cancelar' : 'Toca para grabar'}
         </Txt>
       </View>
     </View>
@@ -97,15 +121,14 @@ export default function Grabar() {
 
 function Review({ uri, onRetry }: { uri: string; onRetry: () => void }) {
   const insets = useSafeAreaInsets();
-  const player = useVideoPlayer(uri, (p) => {
-    p.loop = true;
-    p.muted = true;
-    p.play();
-  });
   return (
     <View style={styles.screen}>
       <Stack.Screen options={{ headerShown: false }} />
-      <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls={false} />
+      <View style={{ flex: 1, justifyContent: 'center', gap: spacing[3], padding: spacing[4] }}>
+        <Txt variant="subtitulo" style={{ textAlign: 'center' }}>Así lo verán tus miembros</Txt>
+        <LocalVideo uri={uri} />
+        <Txt variant="caption" style={{ textAlign: 'center' }}>¿Se ve todo el movimiento? Si algo quedó por fuera, repítelo desde más lejos.</Txt>
+      </View>
       <View style={[styles.bottom, { paddingBottom: insets.bottom + spacing[6], flexDirection: 'row', gap: spacing[3], paddingHorizontal: spacing[4] }]}>
         <Button title="Repetir" variant="secondary" onPress={onRetry} style={{ flex: 1 }} />
         <Button
@@ -125,6 +148,10 @@ function Review({ uri, onRetry }: { uri: string; onRetry: () => void }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#000' },
   top: { position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'center', gap: spacing[2], paddingHorizontal: spacing[3] },
+  guide: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
+  shade: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
+  square: { borderWidth: 2, borderColor: colors.ink, alignItems: 'center', justifyContent: 'center' },
+  countdown: { color: colors.ink, fontFamily: fonts.display, fontSize: 140, lineHeight: 150, textShadowColor: '#000', textShadowRadius: 12 },
   hint: { flex: 1, color: colors.ink, textShadowColor: '#000', textShadowRadius: 6 },
   bottom: { position: 'absolute', bottom: 0, left: 0, right: 0, alignItems: 'center', gap: spacing[2] },
   timer: { color: colors.ink, fontFamily: fonts.display, fontSize: 28, textShadowColor: '#000', textShadowRadius: 6 },

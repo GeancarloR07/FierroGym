@@ -421,6 +421,106 @@ async function main() {
     assert.deepEqual(st.rows[0], { m: false, st: false, x: false }, 'sin sesión, nada');
   });
 
+  await test('Videos: el entrenador pone uno solo para quien elija; cada persona recibe solo lo suyo', async () => {
+    type Mine = { exercise_id: string; video_path: string | null; poster_path: string | null; media_off: boolean };
+    const mine = async (u: string) => (await s.rpc<{ mine: Mine[] }>(u, 'gym_catalog', { p_since: 0 })).mine;
+    const v = (n: number, ext = 'mp4', ex = '0025') => `${gymId}/${ex}/17335000000${String(n).padStart(2, '0')}-abc123.${ext}`;
+    const set = (who: string | null, p_members: unknown[], p_patch: unknown, p_exercise_id = '0025') => s.rpc<{ replaced: string[] }>(who, 'trainer_set_member_media', { p_members: `{${p_members.join(',')}}`, p_exercise_id, p_patch });
+    const clear = (who: string | null, p_members: unknown[]) => s.rpc<{ replaced: string[] }>(who, 'trainer_clear_member_media', { p_members: `{${p_members.join(',')}}`, p_exercise_id: '0025' });
+
+    assert.deepEqual((await set(coach, [ana, beto], { video_path: v(1), poster_path: v(1, 'jpg') })).replaced, []);
+    assert.deepEqual(await mine(ana), [{ exercise_id: '0025', video_path: v(1), poster_path: v(1, 'jpg'), media_off: false }]);
+    assert.equal((await mine(beto)).length, 1);
+    assert.deepEqual(await mine(coach), [], 'quien no fue elegido no recibe nada');
+
+    // Cambiar solo a Ana: Beto todavía usa el archivo viejo, así que no se borra. Al quitarlo a Beto, sí.
+    assert.deepEqual((await set(coach, [ana], { video_path: v(2, 'mov') })).replaced, []);
+    assert.deepEqual((await clear(coach, [beto])).replaced.sort(), [v(1), v(1, 'jpg')].sort());
+    assert.deepEqual(await mine(beto), []);
+    // "Sin video" para Ana: borra el suyo y queda apagado.
+    assert.deepEqual((await set(coach, [ana], { media_off: true })).replaced, [v(2, 'mov')]);
+    assert.deepEqual(await mine(ana), [{ exercise_id: '0025', video_path: null, poster_path: null, media_off: true }]);
+    const ficha = await s.rpc<{ media: Mine[]; role: string }>(coach, 'member_detail', { p_member: ana });
+    assert.deepEqual([ficha.media.length, ficha.media[0].media_off, ficha.role], [1, true, 'member']);
+
+    // Quién no puede: un miembro, otro gimnasio, sin sesión. Y nada de rutas ajenas ni gente de otro gimnasio.
+    await assert.rejects(set(ana, [ana], { media_off: true }), /Solo para entrenadores/);
+    await assert.rejects(clear(ana, [ana]), /Solo para entrenadores/);
+    await assert.rejects(set(otroCoach, [ana], { media_off: true }), /no está en tu gimnasio/);
+    await assert.rejects(clear(otroCoach, [ana]), /no está en tu gimnasio/);
+    await assert.rejects(set(null, [ana], { media_off: true }), /Inicia sesión/);
+    await assert.rejects(clear(null, [ana]), /Inicia sesión/);
+    await assert.rejects(set(coach, [ana, otroCoach], { media_off: true }), /no está en tu gimnasio/);
+    await assert.rejects(set(coach, [], { media_off: true }), /Escoge entre 1 y 200/);
+    await assert.rejects(set(coach, [ana], { video_path: v(1, 'mp4', '0043') }), /Ruta de video inválida/, 'video de otro ejercicio');
+    await assert.rejects(set(coach, [ana], { video_path: v(1).replace(gymId, '00000000-0000-0000-0000-000000000000') }), /Ruta de video inválida/);
+    await assert.rejects(set(coach, [ana], {}), /Ruta de video inválida/);
+    await assert.rejects(set(coach, [ana], { video_path: v(1), poster_path: 'x.jpg' }), /Ruta de imagen inválida/);
+    await assert.rejects(set(coach, [ana], { media_off: true }, 'g-no-existe'), /Ejercicio inválido/);
+    const act = await s.rpc<{ action: string; target: string | null; detail: { count: number } }[]>(coach, 'gym_activity');
+    assert.ok(act.some((a) => a.action === 'member_video' && a.detail.count === 2));
+    assert.ok(act.some((a) => a.action === 'member_video_removed'));
+
+    // Si sale del gimnasio, sus videos se van con él.
+    await set(coach, [beto], { media_off: true });
+    await s.rpc(coach, 'remove_member', { p_user: beto });
+    assert.equal((await s.db.query(`select 1 from member_media where member_id = $1`, [beto])).rows.length, 0);
+    await s.rpc(beto, 'join_gym', { p_code: (await s.rpc<{ member_code: string }>(coach, 'my_gym')).member_code });
+    assert.deepEqual(await mine(beto), []);
+  });
+
+  await test('Videos: sin video para todo el gimnasio, y cada quien oculta los suyos', async () => {
+    type Row = { exercise_id: string; media_off: boolean; video_path: string | null };
+    const fila = async () => (await s.rpc<{ rows: Row[] }>(ana, 'gym_catalog', { p_since: 0 })).rows.find((r) => r.exercise_id === '0032');
+    await s.rpc(coach, 'gym_save_exercise', { p_exercise_id: '0032', p_patch: { media_off: true } });
+    assert.equal((await fila())!.media_off, true);
+    await s.rpc(coach, 'gym_save_exercise', { p_exercise_id: '0032', p_patch: { notes: 'Otra cosa' } });
+    assert.equal((await fila())!.media_off, true, 'cambiar otra cosa no lo toca');
+    await s.rpc(coach, 'gym_save_exercise', { p_exercise_id: '0032', p_patch: { video_path: `${gymId}/0032/1733500000000-abc123.mp4` } });
+    assert.equal((await fila())!.media_off, false, 'poner un video lo prende');
+    await assert.rejects(s.rpc(ana, 'gym_save_exercise', { p_exercise_id: '0032', p_patch: { media_off: true } }), /Solo para entrenadores/);
+    await s.rpc(coach, 'gym_reset_exercise', { p_exercise_id: '0032' });
+
+    const t = iso();
+    await s.rpc(ana, 'sync_push', { p_changes: { tables: { exercise_prefs: [{ exercise_id: '0032', rest_seconds: null, hide_media: 7, updated_at: t }] } } });
+    const p = await s.rpc<Pull>(ana, 'sync_pull', { p_since: 0 });
+    assert.equal(p.rows.find((r) => r.t === 'exercise_prefs' && r.data.exercise_id === '0032')!.data.hide_media, 1);
+  });
+
+  await test('Catálogo base: solo lo cambia el administrador de Fierro, y nadie se vuelve administrador desde la app', async () => {
+    type Base = { rev: number; rows: { exercise_id: string; video_path: string | null; media_off: boolean }[] };
+    const base = (u: string | null, p_since = 0) => s.rpc<Base>(u, 'base_catalog', { p_since });
+    const cambiar = (u: string | null, p_exercise_id: string, p_patch: unknown) => s.rpc<{ replaced: string[] }>(u, 'admin_set_base_media', { p_exercise_id, p_patch });
+    const v1 = '0025/1733500000000-abc123.mp4';
+    // Ni el dueño de un gimnasio, ni un miembro, ni sin sesión.
+    for (const u of [coach, ana, otroCoach]) {
+      assert.equal(await s.rpc(u, 'is_platform_admin'), false);
+      await assert.rejects(cambiar(u, '0025', { video_path: v1 }), /Solo para administradores/);
+    }
+    await assert.rejects(cambiar(null, '0025', { video_path: v1 }), /Inicia sesión/);
+    await assert.rejects(base(null), /Inicia sesión/);
+    await assert.rejects(s.db.transaction(async (tx) => {
+      await tx.query('set local role authenticated');
+      await tx.query('insert into platform_admins (user_id) values ($1)', [ana]);
+    }), /permission denied|row-level security/);
+
+    const jefe = await s.signUp('jefe@x.co', 'Jefe');
+    await s.db.query('insert into platform_admins (user_id) values ($1)', [jefe]); // a mano, como en el SQL Editor
+    assert.equal(await s.rpc(jefe, 'is_platform_admin'), true);
+    assert.deepEqual((await cambiar(jefe, '0025', { video_path: v1, poster_path: v1.replace('mp4', 'jpg') })).replaced, []);
+    await assert.rejects(cambiar(jefe, '0025', { video_path: '0043/1733500000000-abc123.mp4' }), /Ruta de video inválida/);
+    await assert.rejects(cambiar(jefe, 'g-abc', { media_off: true }), /Ejercicio inválido/);
+    const a = await base(ana);
+    assert.deepEqual(a.rows.map((r) => [r.exercise_id, r.video_path]), [['0025', v1]]);
+    assert.deepEqual((await base(ana, a.rev)).rows, [], 'solo manda lo nuevo');
+    assert.deepEqual((await cambiar(jefe, '0025', { media_off: true })).replaced, [v1, v1.replace('mp4', 'jpg')]);
+    const b = await base(ana, a.rev);
+    assert.deepEqual(b.rows.map((r) => [r.video_path, r.media_off]), [[null, true]]);
+    await cambiar(jefe, '0025', {});
+    assert.deepEqual((await base(ana, b.rev)).rows.map((r) => [r.video_path, r.media_off]), [[null, false]], 'vuelve a como venía');
+    assert.ok((await s.db.query(`select 1 from audit_log where action = 'base_media' and user_id = $1`, [jefe])).rows.length >= 3);
+  });
+
   await test('Borrar mi cuenta borra todos mis datos; el dueño primero pasa el gimnasio', async () => {
     const tmp = await s.signUp('borrar@x.co', 'Borrar');
     await s.rpc(tmp, 'sync_push', { p_changes: { tables: { workouts: [{ ...w1, id: 'wb' }] } } });
@@ -441,9 +541,9 @@ async function main() {
     );
     const allowed = r.rows.filter((x) => x.ok).map((x) => x.fn).sort();
     assert.deepEqual(allowed, [
-      'create_gym', 'delete_my_account', 'gym_activity', 'gym_catalog', 'gym_overview', 'gym_reset_exercise', 'gym_save_exercise',
-      'gym_set_demo_media', 'join_gym', 'leave_gym', 'member_detail', 'my_gym', 'regenerate_code', 'remove_member', 'set_display_name',
-      'set_member_role', 'storage_gym_member', 'storage_gym_staff', 'sync_pull', 'sync_push', 'trainer_delete_routine', 'trainer_save_routine',
+      'admin_set_base_media', 'base_catalog', 'create_gym', 'delete_my_account', 'gym_activity', 'gym_catalog', 'gym_overview', 'gym_reset_exercise', 'gym_save_exercise',
+      'gym_set_demo_media', 'is_platform_admin', 'join_gym', 'leave_gym', 'member_detail', 'my_gym', 'regenerate_code', 'remove_member', 'set_display_name',
+      'set_member_role', 'storage_gym_member', 'storage_gym_staff', 'sync_pull', 'sync_push', 'trainer_clear_member_media', 'trainer_delete_routine', 'trainer_save_routine', 'trainer_set_member_media',
       'transfer_ownership',
     ]);
     const anon = await s.db.query<{ n: number }>(

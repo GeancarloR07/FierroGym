@@ -39,11 +39,17 @@ function sentence(e: Event): { text: string; icon: 'group' | 'key' | 'shield' | 
       return { text: `${e.actor} le quitó una rutina a ${e.target}`, icon: 'note' };
     case 'exercise_saved':
       return {
-        text: d.new ? `${e.actor} creó el ejercicio ${ex}` : d.video ? `${e.actor} cambió el video de ${ex}` : d.hidden ? `${e.actor} ocultó ${ex}` : `${e.actor} editó ${ex}`,
+        text: d.new ? `${e.actor} creó el ejercicio ${ex}` : d.video ? `${e.actor} cambió el video de ${ex}` : d.off ? `${e.actor} dejó sin video ${ex}` : d.hidden ? `${e.actor} ocultó ${ex}` : `${e.actor} editó ${ex}`,
         icon: d.video ? 'video' : d.hidden ? 'hidden' : 'edit',
       };
     case 'exercise_reset':
       return { text: `${e.actor} dejó ${ex || 'un ejercicio'} como venía`, icon: 'edit' };
+    case 'member_video': {
+      const who = e.target ?? `${d.count} miembros`;
+      return { text: d.off ? `${e.actor} dejó sin video ${ex} para ${who}` : `${e.actor} puso un video de ${ex} para ${who}`, icon: 'video' };
+    }
+    case 'member_video_removed':
+      return { text: `${e.actor} quitó el video propio de ${ex} a ${e.target ?? `${d.count} miembros`}`, icon: 'video' };
     case 'demo_media':
       return { text: `${e.actor} ${d.on ? 'prendió' : 'apagó'} los GIF de demostración`, icon: 'video' };
     case 'account_deleted':

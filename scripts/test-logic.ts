@@ -1,6 +1,7 @@
 // Pruebas de la lógica pura (sin teléfono): npx tsx scripts/test-logic.ts
 import assert from 'node:assert/strict';
 
+import { bucketOf, resolveMedia } from '../src/lib/media';
 import { cardioLine, cardioMinutes, correctWatch, elapsedOf, formatStopwatch, MAX_CARDIO_S, minutesByWeek, sessionLine, shouldRing, startWatch, untilGoal } from '../src/lib/cardio';
 import { DEFAULT_GYM, solvePlates, type GymConfig } from '../src/lib/plates';
 import { buildSets, previousFor, volumeKg, type PrevSet, type SetType } from '../src/lib/prefill';
@@ -461,6 +462,28 @@ test('Cardio: minutos por semana', () => {
 test('Cardio: la rutina suma sus minutos al tiempo estimado', () => {
   assert.equal(estimateMinutes([{ sets: 1, restSeconds: 60, cardio: true, cardioMin: 30 }]), 30);
   assert.equal(estimateMinutes([{ sets: 1, restSeconds: 60, cardio: true, cardioMin: null }]), 20);
+});
+test('Videos: gana lo más cercano a la persona', () => {
+  const v = (p: string) => ({ video_path: p, poster_path: null });
+  const off = { video_path: null, poster_path: null, media_off: true };
+  const all = { hidden: false, mine: v('m'), gym: v('g'), base: v('b'), gif: true };
+  const see = (o: Partial<typeof all> | Record<string, unknown>) => resolveMedia({ ...all, ...o } as never);
+  assert.deepEqual(see({ hidden: true }), { source: 'oculto', video: null });
+  assert.deepEqual(see({}), { source: 'persona', video: { path: 'm', poster: null } });
+  assert.equal(see({ mine: null }).source, 'gimnasio');
+  assert.equal(see({ mine: null, gym: null }).source, 'base');
+  assert.equal(see({ mine: null, gym: null, base: null }).source, 'gif');
+  assert.equal(see({ mine: null, gym: null, base: null, gif: false }).source, 'nada');
+  // "Sin video" también gana: no se cae al de más abajo.
+  assert.equal(see({ mine: off }).source, 'nada');
+  assert.equal(see({ mine: null, gym: off }).source, 'nada');
+  assert.equal(see({ mine: null, gym: null, base: off }).source, 'nada');
+  // Una fila del gimnasio sin video (solo cambió el nombre) deja ver el de abajo.
+  assert.equal(see({ mine: null, gym: { video_path: null, poster_path: null } }).source, 'base');
+});
+test('Videos: cada archivo va a su carpeta de la nube', () => {
+  assert.deepEqual(bucketOf('catalogo/0025/1-a.mp4'), { bucket: 'catalogo', key: '0025/1-a.mp4' });
+  assert.deepEqual(bucketOf('gym/0025/1-a.mp4'), { bucket: 'gimnasio', key: 'gym/0025/1-a.mp4' });
 });
 
 console.log(`\n${passed} pruebas pasaron`);

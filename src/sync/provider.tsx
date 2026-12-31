@@ -10,8 +10,8 @@ import { CLOUD_ENABLED } from './config';
 import { getLocal, pendingCount, setLocal, syncOnce, wipeLocal } from './engine';
 import { notifyRemoteChange, onLocalChange } from './events';
 import { deleteLocalPhotoFiles, syncPhotos } from './photos';
-import { allExercises, setGymCatalog } from '@/data/exercises';
-import { syncCatalog } from '@/gym/catalog';
+import { mediaPaths } from '@/data/exercises';
+import { clearCatalog, loadCatalog, syncBase, syncCatalog } from '@/gym/catalog';
 import { deleteLocalGymMedia, prefetchGymMedia, pruneGymMedia } from '@/gym/media';
 import { cancelAllReminders } from '@/state/reminders';
 import { cloud, friendlyError, supabase, supabaseFiles, supabaseTransport } from './supabase';
@@ -39,6 +39,8 @@ type Ctx = {
   membership: Membership;
   displayName: string;
   isStaff: boolean;
+  /** Administrador de Fierro: cambia los videos del catálogo base. Lo decide el servidor. */
+  isAdmin: boolean;
   syncNow: () => Promise<void>;
   signUp: (name: string, email: string, password: string) => Promise<void>;
   signIn: (email: string, password: string) => Promise<void>;
@@ -71,6 +73,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>({ state: CLOUD_ENABLED ? 'signed-out' : 'off', lastSyncAt: null, pending: 0, error: null });
   const [membership, setMembership] = useState<Membership>(null);
   const [displayName, setDisplayName] = useState('');
+  const [isAdmin, setIsAdmin] = useState(false);
   const running = useRef<Promise<void> | null>(null);
   const again = useRef(false);
   const online = useRef(true);
@@ -81,6 +84,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     (async () => {
       const [last, m, name] = await Promise.all([getLocal(db, 'sync_last_at'), getLocal(db, 'sync_membership'), getLocal(db, 'sync_display_name')]);
+      setIsAdmin((await getLocal(db, 'sync_admin')) === '1');
       setStatus((s) => ({ ...s, lastSyncAt: last }));
       if (m) setMembership(JSON.parse(m));
       if (name) setDisplayName(name);
@@ -94,18 +98,21 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       setMembership(m);
       if (m?.display_name) setDisplayName(m.display_name);
       await setLocal(db, 'sync_membership', m ? JSON.stringify(m) : null);
+      const admin = await cloud.rpc<boolean>('is_platform_admin');
+      setIsAdmin(!!admin);
+      await setLocal(db, 'sync_admin', admin ? '1' : null);
     } catch {
-      // sin señal: se queda con lo guardado
+      // sin señal (o la nube todavía sin la migración 0007): se queda con lo guardado
     }
   }, [db]);
 
   // Biblioteca del gimnasio: cambios de videos, nombres y ejercicios ocultos o nuevos.
   const refreshCatalog = useCallback(async () => {
-    const changed = await syncCatalog(db, (since) => cloud.rpc('gym_catalog', { p_since: since }));
-    if (changed) {
-      const keep = new Set<string>();
-      for (const e of allExercises()) if (e.video) [e.video.path, e.video.poster].forEach((p) => p && keep.add(p));
-      pruneGymMedia(keep);
+    const gym = await syncCatalog(db, (since) => cloud.rpc('gym_catalog', { p_since: since }));
+    // El catálogo base es aparte: si falla (nube sin la migración 0007), lo demás sigue.
+    const base = await syncBase(db, (since) => cloud.rpc('base_catalog', { p_since: since })).catch(() => false);
+    if (gym || base) {
+      pruneGymMedia(mediaPaths());
       notifyRemoteChange();
     }
     // Con wifi, deja listos los videos de los ejercicios de tus rutinas (sin gastar datos).
@@ -128,7 +135,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     }
     setStatus((st) => ({ ...st, state: 'syncing', error: null }));
     try {
-      await syncOnce(db, supabaseTransport, s.user.id);
+      const { pulled } = await syncOnce(db, supabaseTransport, s.user.id);
+      if (pulled) {
+        await loadCatalog(db); // los videos ocultos también viajan
+        notifyRemoteChange();
+      }
       await syncPhotos(db, supabaseFiles, s.user.id);
       await refreshMembership();
       await refreshCatalog();
@@ -277,7 +288,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     deleteLocalPhotoFiles();
     deleteLocalGymMedia();
     await wipeLocal(db);
-    setGymCatalog(null);
+    clearCatalog();
+    setIsAdmin(false);
     setMembership(null);
     setDisplayName('');
     setStatus({ state: 'signed-out', lastSyncAt: null, pending: 0, error: null });
@@ -294,7 +306,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       deleteLocalPhotoFiles();
       deleteLocalGymMedia();
       await wipeLocal(db);
-      setGymCatalog(null);
+      clearCatalog();
+    setIsAdmin(false);
       setMembership(null);
       setDisplayName('');
     }
@@ -319,7 +332,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     deleteLocalPhotoFiles();
     deleteLocalGymMedia();
     await wipeLocal(db);
-    setGymCatalog(null);
+    clearCatalog();
+    setIsAdmin(false);
     setMembership(null);
     setDisplayName('');
     setStatus({ state: 'signed-out', lastSyncAt: null, pending: 0, error: null });
@@ -330,7 +344,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
   return (
     <SyncContext.Provider
-      value={{ enabled: CLOUD_ENABLED, session, status, membership, displayName, isStaff, syncNow, signUp, signIn, signOut, signInWithGoogle, saveName, ready, resetDevice, deleteAccount, refreshMembership, setMembership }}>
+      value={{ enabled: CLOUD_ENABLED, session, status, membership, displayName, isStaff, isAdmin, syncNow, signUp, signIn, signOut, signInWithGoogle, saveName, ready, resetDevice, deleteAccount, refreshMembership, setMembership }}>
       {children}
     </SyncContext.Provider>
   );

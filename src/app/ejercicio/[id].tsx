@@ -1,13 +1,13 @@
-import { Image } from 'expo-image';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { GymVideo } from '@/components/gym-video';
-import { Button, Card, Icon, IconButton, Txt } from '@/components/ui';
-import { currentGym, demoMediaOn, getExercise, gifUrl, MEDIA_ATTRIBUTION, thumbFor } from '@/data/exercises';
+import { ExerciseMedia, HideVideoRow } from '@/components/exercise-media';
+import { afterClose, Sheet } from '@/components/sheet';
+import { Card, IconButton, LinkRow, Txt } from '@/components/ui';
+import { currentGym, getExercise, mediaFor } from '@/data/exercises';
 import { useCatalogVersion } from '@/gym/version';
 import { useSync } from '@/sync/provider';
 import { getExerciseNote, setExerciseNote } from '@/db/repo';
@@ -21,6 +21,8 @@ export default function EjercicioDetalle() {
   const insets = useSafeAreaInsets();
   const [note, setNote] = useState('');
   const { isStaff } = useSync();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const media = mediaFor(id, v);
 
   useEffect(() => {
     getExerciseNote(db, id).then(setNote);
@@ -28,38 +30,14 @@ export default function EjercicioDetalle() {
 
   if (!ex) return <Txt style={{ padding: spacing[4] }}>Ejercicio no encontrado.</Txt>;
 
+  const hasMenu = isStaff || media.source !== 'nada';
+
   return (
+    <>
     <ScrollView contentContainerStyle={{ padding: spacing[4], paddingBottom: insets.bottom + spacing[8], gap: spacing[4] }}>
-      <Stack.Screen options={{ headerLeft: () => <IconButton name="close" label="Cerrar" onPress={() => router.back()} /> }} />
-      {/* Video del gimnasio si lo grabaron; si no, el GIF de prueba (si el gimnasio no lo apagó).
-          Los dos se bajan la primera vez y quedan en el celular para cuando no haya señal. */}
-      {ex.video ? (
-        <View style={{ gap: spacing[1] }}>
-          <View style={[styles.media, { maxWidth: 380 }]}>
-            <GymVideo path={ex.video.path} poster={ex.video.poster} label={`Video de ${ex.name}`} />
-          </View>
-          <Txt variant="caption">Grabado en {currentGym()?.name ?? 'tu gimnasio'}</Txt>
-        </View>
-      ) : demoMediaOn(v) && ex.media ? (
-        <View style={{ gap: spacing[1] }}>
-          <View style={styles.media}>
-            <Image
-              source={{ uri: gifUrl(ex) }}
-              placeholder={thumbFor(ex.id)}
-              cachePolicy="disk"
-              contentFit="contain"
-              style={{ width: '100%', aspectRatio: 1 }}
-              accessibilityLabel={`Demostración de ${ex.name}`}
-            />
-          </View>
-          <Txt variant="caption">{MEDIA_ATTRIBUTION}</Txt>
-        </View>
-      ) : (
-        <View style={[styles.media, styles.empty]}>
-          <Icon name="dumbbell" size={40} color={colors.inkMuted} />
-          <Txt variant="caption">Este ejercicio todavía no tiene video.</Txt>
-        </View>
-      )}
+      <Stack.Screen options={{ headerLeft: () => <IconButton name="close" label="Cerrar" onPress={() => router.back()} />, headerRight: () => (hasMenu ? <IconButton name="more" label="Más opciones" onPress={() => setMenuOpen(true)} /> : null) }} />
+      {/* El que le toque a esta persona. Se baja la primera vez y queda en el celular para cuando no haya señal. */}
+      <ExerciseMedia id={ex.id} />
 
       <View style={{ gap: spacing[1] }}>
         <Txt variant="titulo">{ex.name}</Txt>
@@ -72,16 +50,6 @@ export default function EjercicioDetalle() {
           <Txt variant="label" style={{ color: colors.ink }}>Indicaciones de {currentGym()?.name ?? 'tu gimnasio'}</Txt>
           <Txt style={{ color: colors.ink }}>{ex.gymNotes}</Txt>
         </Card>
-      ) : null}
-
-      {isStaff ? (
-        <Button
-          title="Editar en la biblioteca del gimnasio"
-          icon="edit"
-          variant="ghost"
-          onPress={() => router.push({ pathname: '/biblioteca/[id]', params: { id: ex.id } })}
-          style={{ alignSelf: 'flex-start' }}
-        />
       ) : null}
 
       <View style={{ gap: spacing[2] }}>
@@ -112,12 +80,24 @@ export default function EjercicioDetalle() {
       </View>
       ) : null}
     </ScrollView>
+    <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={ex.name}>
+      <HideVideoRow id={ex.id} onDone={() => setMenuOpen(false)} />
+      {isStaff ? (
+        <LinkRow
+          icon="edit"
+          title="Editar en la biblioteca del gimnasio"
+          onPress={() => {
+            setMenuOpen(false);
+            afterClose(() => router.push({ pathname: '/biblioteca/[id]', params: { id: ex.id } }));
+          }}
+        />
+      ) : null}
+    </Sheet>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  media: { backgroundColor: colors.ink, borderRadius: radius.lg, overflow: 'hidden', alignSelf: 'center', width: '100%', maxWidth: 360 },
-  empty: { aspectRatio: 2, backgroundColor: colors.yunque, alignItems: 'center', justifyContent: 'center', gap: spacing[2] },
   input: {
     minHeight: 56,
     color: colors.ink,
