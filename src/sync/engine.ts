@@ -34,6 +34,10 @@ export const SYNC_TABLES: { name: string; pk: string }[] = [
   { name: 'body_measurements', pk: 'id' },
   { name: 'progress_photos', pk: 'id' },
   { name: 'achievements', pk: 'key' },
+  { name: 'nutrition_intake', pk: 'key' },
+  { name: 'nutrition_logs', pk: 'id' },
+  { name: 'nutrition_days', pk: 'date' },
+  { name: 'nutrition_checkins', pk: 'week' },
 ];
 
 /** Ajustes del usuario que lo siguen a cualquier celular (el resto son del aparato). */
@@ -270,6 +274,7 @@ export async function wipeLocal(db: SQLiteDatabase) {
     await db.runAsync('DELETE FROM synced_files');
     await db.runAsync('DELETE FROM gym_catalog');
     await db.runAsync('DELETE FROM base_media');
+    await db.runAsync('DELETE FROM gym_foods');
     await db.runAsync('DELETE FROM settings');
   });
   notifyRemoteChange();

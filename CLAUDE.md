@@ -37,6 +37,7 @@ CI=1 npx expo start       # unos segundos, para regenerar las rutas tipadas tras
 | `src/lib/media.ts` | Qué video ve cada quien: oculto > puesto para la persona > gimnasio > catálogo base > GIF de prueba. En pantalla usa `ExerciseMedia` (`components/exercise-media.tsx`), nunca `ex.video` directo. El catálogo base solo lo cambian las cuentas de `platform_admins` (se llena a mano por SQL). |
 | `src/lib/` | Lógica pura con pruebas: progresión, descanso, discos (`plates.ts`), unidades, prellenado. |
 | `src/components/ui.tsx` | `Tap` (respuesta al tocar), `Card`, `LinkRow`, `SwitchRow`, íconos, `ExerciseThumb`. `sheet.tsx`: hoja de opciones desde abajo; para abrir otra cosa desde ella usa `afterClose`. Úsalos, no crees otros parecidos. |
+| `src/lib/nutrition.ts`, `src/nutrition/`, `src/db/nutrition.ts` | Alimentación: reglas puras, lo que decide el entrenador (acceso y plan: se bajan completos, **nunca** se escriben desde el celular del miembro) y lo que registra la persona. Todas las fechas, en hora de Bogotá (`bogotaDay`). |
 | `src/theme/` | Colores y tipografía (paleta Noche, Big Shoulders Display + Barlow). Nada de colores sueltos en las pantallas. |
 | `supabase/migrations/` | SQL del servidor. **Ya aplicadas en la nube: 0001–0005. Nunca las edites.** `0006` en adelante están escritas y probadas, pero falta aplicarlas (ver `docs/pruebas.md`). |
 | `scripts/` | Pruebas (`test-*.ts`), PGlite (`pg-server.ts`), Supabase falso con un gimnasio de prueba ya armado (`demo-data.ts`). |

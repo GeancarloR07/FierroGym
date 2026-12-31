@@ -117,6 +117,10 @@ const ICONS = {
   list: { ios: 'list.bullet', android: 'format_list_bulleted', web: 'format_list_bulleted' },
   expand: { ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full', web: 'open_in_full' },
   undo: { ios: 'arrow.uturn.backward', android: 'undo', web: 'undo' },
+  food: { ios: 'fork.knife', android: 'restaurant', web: 'restaurant' },
+  water: { ios: 'drop.fill', android: 'water_drop', web: 'water_drop' },
+  pill: { ios: 'pills.fill', android: 'medication', web: 'medication' },
+  cart: { ios: 'cart.fill', android: 'shopping_cart', web: 'shopping_cart' },
 } as const satisfies Record<string, Extract<SymbolViewProps['name'], object>>;
 
 export type IconName = keyof typeof ICONS;
@@ -210,13 +214,14 @@ export function IconButton({
 }
 
 // ───────── Selector de opciones (chips) ─────────
-export function Chip({ label, selected, onPress }: { label: string; selected?: boolean; onPress?: () => void }) {
+/** `raised`: cuando va dentro de una tarjeta u hoja (si no, se confunde con el fondo). */
+export function Chip({ label, selected, raised, onPress }: { label: string; selected?: boolean; raised?: boolean; onPress?: () => void }) {
   return (
     <Tap
       accessibilityRole="button"
       accessibilityState={{ selected: !!selected }}
       onPress={onPress}
-      style={[styles.chip, selected && { backgroundColor: colors.ink }]}
+      style={[styles.chip, raised && { backgroundColor: colors.acero }, selected && { backgroundColor: colors.ink }]}
       pressedStyle={{ backgroundColor: selected ? colors.inkMuted : colors.acero, transform: [{ scale: 0.95 }] }}>
       <Txt variant="bodyStrong" style={{ color: selected ? colors.carbon : colors.ink, fontSize: 14 }}>
         {label}

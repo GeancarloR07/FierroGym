@@ -1,6 +1,7 @@
 // Pruebas de la lógica pura (sin teléfono): npx tsx scripts/test-logic.ts
 import assert from 'node:assert/strict';
 
+import { addMonths, bogotaDay, compliance, dayText, diffDays, isActive, mondayOf, nutritionAlerts, type NutritionOverview } from '../src/lib/nutrition';
 import { bucketOf, resolveMedia } from '../src/lib/media';
 import { cardioLine, cardioMinutes, correctWatch, elapsedOf, formatStopwatch, MAX_CARDIO_S, minutesByWeek, sessionLine, shouldRing, startWatch, untilGoal } from '../src/lib/cardio';
 import { DEFAULT_GYM, solvePlates, type GymConfig } from '../src/lib/plates';
@@ -484,6 +485,32 @@ test('Videos: gana lo más cercano a la persona', () => {
 test('Videos: cada archivo va a su carpeta de la nube', () => {
   assert.deepEqual(bucketOf('catalogo/0025/1-a.mp4'), { bucket: 'catalogo', key: '0025/1-a.mp4' });
   assert.deepEqual(bucketOf('gym/0025/1-a.mp4'), { bucket: 'gimnasio', key: 'gym/0025/1-a.mp4' });
+});
+test('Alimentación: las fechas son las de Bogotá', () => {
+  assert.equal(bogotaDay(Date.parse('2026-12-31T04:59:00Z')), '2026-12-30', 'en Bogotá todavía es 30');
+  assert.equal(bogotaDay(Date.parse('2026-12-31T05:00:00Z')), '2026-12-31');
+  assert.deepEqual([addMonths('2026-01-31', 1), addMonths('2026-11-15', 3), addMonths('2028-01-31', 1)], ['2026-02-28', '2027-02-15', '2028-02-29']);
+  assert.deepEqual([diffDays('2026-12-30', '2027-01-02'), mondayOf('2026-12-30'), mondayOf('2027-01-03')], [3, '2026-12-28', '2026-12-28']);
+  assert.deepEqual([dayText('2026-01-15', '2026-03-01'), dayText('2027-01-15', '2026-03-01')], ['15 de enero', '15 de enero de 2027']);
+});
+test('Alimentación: vence sola, también sin señal', () => {
+  const a = { active: true, until: '2026-12-30' };
+  assert.equal(isActive(a, '2026-12-30'), true, 'el último día todavía cuenta');
+  assert.equal(isActive(a, '2026-12-31'), false);
+  assert.equal(isActive({ active: false, until: '2027-12-30' }, '2026-12-30'), false);
+  assert.equal(isActive(null), false);
+});
+test('Alimentación: lo que se le avisa al entrenador', () => {
+  const o: NutritionOverview = { user_id: 'x', until: '2027-02-01', active: true, consent: true, has_plan: true, goal: 'bajar', meals: 4, days7: 7, days21: 21, points7: 26, points21: 80, weights: [] };
+  const on = (e: Partial<NutritionOverview>) => nutritionAlerts({ ...o, ...e }, '2026-12-30').map((a) => a.label);
+  assert.deepEqual(on({}), []);
+  assert.deepEqual(on({ until: '2027-01-02' }), ['Alimentación vence en 3 días']);
+  assert.deepEqual([on({ until: '2026-12-30' }), on({ until: '2026-12-31' })], [['Alimentación vence hoy'], ['Alimentación vence mañana']]);
+  assert.deepEqual(on({ until: '2026-12-20', points7: 0 }), ['Alimentación vencida']);
+  assert.deepEqual(on({ points7: 11 }), ['Cumplió 39 % de las comidas']);
+  assert.deepEqual(on({ points7: 0, days7: 2 }), [], 'muy pronto para regañar');
+  assert.deepEqual([on({ consent: false }), on({ has_plan: false, meals: 0 })], [['Faltan sus datos de alimentación'], ['Falta su plan de alimentación']]);
+  assert.deepEqual([compliance(null, 4, 7), compliance(5, 0, 7), compliance(40, 4, 7)], [null, null, 100]);
 });
 
 console.log(`\n${passed} pruebas pasaron`);

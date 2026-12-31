@@ -1,4 +1,5 @@
 import type { MediaRow } from '@/data/exercises';
+import type { StaffAccess } from '@/lib/nutrition';
 
 // Lo último que el entrenador vio de un miembro (para abrir el editor de rutinas sin volver a pedirlo).
 export type CloudRoutineExercise = {
@@ -38,6 +39,8 @@ export type MemberDetail = {
   role?: 'member' | 'trainer' | 'owner';
   /** Videos puestos solo para esta persona. Falta si el servidor todavía no tiene la migración 0007. */
   media?: MediaRow[];
+  /** Estado de su alimentación. Falta si el servidor todavía no tiene la migración 0009. */
+  nutrition?: StaffAccess;
 };
 
 const cache = new Map<string, MemberDetail>();

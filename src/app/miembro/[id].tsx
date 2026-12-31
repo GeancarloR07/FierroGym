@@ -9,6 +9,7 @@ import { WeekBars } from '@/components/week-bars';
 import { getExercise } from '@/data/exercises';
 import { MEASURES } from '@/db/progress';
 import { sessionLine } from '@/lib/cardio';
+import { dayText, isActive } from '@/lib/nutrition';
 import { formatNumber, formatWeight } from '@/lib/units';
 import { cachedMember, rememberMember, type MemberDetail } from '@/state/member-cache';
 import { takePicked } from '@/state/pick-store';
@@ -153,6 +154,20 @@ export default function Miembro() {
       <View style={{ paddingHorizontal: spacing[4], paddingTop: spacing[2] }}>
         <Button title={`Nueva rutina para ${first}`} variant={assigned.length ? 'secondary' : 'primary'} icon="plus" onPress={() => router.push({ pathname: '/miembro/rutina', params: { member: id } })} />
       </View>
+
+      {d.nutrition ? (
+        <>
+          <SectionLabel>Alimentación</SectionLabel>
+          <View style={{ marginHorizontal: spacing[4], backgroundColor: colors.yunque, borderRadius: radius.lg, overflow: 'hidden' }}>
+            <LinkRow
+              icon="food"
+              title={isActive(d.nutrition) ? `Activa hasta el ${dayText(d.nutrition.until!)}` : 'No está activada'}
+              detail={isActive(d.nutrition) ? 'Su plan y cómo va' : `Actívala para armarle un plan a ${first}`}
+              onPress={() => router.push({ pathname: '/miembro/alimentacion', params: { member: id } })}
+            />
+          </View>
+        </>
+      ) : null}
 
       {own.length ? (
         <>

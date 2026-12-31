@@ -534,6 +534,211 @@ async function main() {
     await assert.rejects(s.rpc(coach, 'transfer_ownership', { p_user: ana }), /tiene que ser entrenador/);
   });
 
+  // ───────── Alimentación (0009) ─────────
+  const today = (plus = 0) => new Date(Date.now() - 5 * 3600_000 + plus * 86400_000).toISOString().slice(0, 10); // Bogotá
+  type Access = { active: boolean; until?: string; photo_mode?: string; photo_slots?: string[]; note?: string };
+  type MyNutrition = { access: Access; rev: number; plan?: Record<string, unknown> | null };
+  type Nutri = { access: Access; consent: boolean; plan: Record<string, unknown> | null; intake?: Record<string, unknown>; logs?: Record<string, unknown>[]; days?: unknown[]; checkins?: unknown[]; weights?: { kg: number }[] };
+  const activate = (who: string | null, member: string, until: string | null = today(30), enabled = true, p_note: string | null = 'pagó por Nequi') =>
+    s.rpc<Access>(who, 'trainer_set_nutrition_access', { p_member: member, p_enabled: enabled, p_until: until, p_note });
+  const plan = (extra: Record<string, unknown> = {}) => ({
+    name: 'Déficit 1.800', goal: 'bajar', kcal: 1800, protein_g: 130, carbs_g: 180, fat_g: 60, fiber_g: 25, water_ml: 2500, notes: 'Come despacio',
+    meals: [
+      { slot: 'desayuno', time: '07:00', options: [{ foods: [{ id: 'huevo', g: 100, q: 2, u: 'huevo' }] }, { foods: [{ id: 'avena', g: 40 }] }] },
+      { slot: 'almuerzo', options: [{ foods: [{ id: 'arroz-blanco', g: 158 }, { id: 'pechuga', g: 150 }] }] },
+    ],
+    supplements: [{ id: 's1', name: 'Creatina', dose: '5 g', when: 'Después de entrenar' }],
+    ...extra,
+  });
+  const savePlan = (who: string | null, p_member: string | null, p: unknown = plan()) => s.rpc<string>(who, 'trainer_save_nutrition_plan', { p_member, p_plan: p });
+  const see = (who: string | null, m: string) => s.rpc<Nutri>(who, 'member_nutrition', { p_member: m });
+  const push = (who: string, tables: Record<string, unknown[]>) => s.rpc(who, 'sync_push', { p_changes: { tables } });
+  const rowsOf = async (who: string, t: string) => (await s.rpc<Pull>(who, 'sync_pull', { p_since: 0, p_limit: 5000 })).rows.filter((r) => r.t === t).map((r) => r.data);
+  const later = (() => { let k = 0; return () => iso(new Date(Date.now() + ++k * 1000)); })();
+
+  await test('Alimentación: solo el equipo del gimnasio la activa, con fecha; el miembro no puede y no ve la nota', async () => {
+    assert.deepEqual(await s.rpc(ana, 'my_plan'), { active: false }, 'viene apagada para todos');
+    for (const who of [ana, beto, otroCoach]) await assert.rejects(activate(who, ana), /entrenadores/);
+    await assert.rejects(activate(null, ana), /Inicia sesión/);
+    for (const bad of [null, today(-1), today(500)]) await assert.rejects(activate(coach, ana, bad), /hasta cuándo/);
+    const a = await activate(coach, ana);
+    assert.deepEqual([a.active, a.until, a.note, a.photo_mode], [true, today(30), 'pagó por Nequi', 'optional']);
+    const mine = await s.rpc<Access>(ana, 'my_plan');
+    assert.deepEqual([mine.active, 'note' in mine], [true, false], 'la nota es solo para el equipo');
+    assert.ok(!JSON.stringify(await s.rpc(ana, 'my_nutrition')).includes('Nequi'));
+    // Fotos de las comidas: también lo decide el equipo.
+    const mode = (who: string | null, p_mode: string, p_slots: string[]) => s.rpc<Access>(who, 'trainer_set_photo_mode', { p_member: ana, p_mode, p_slots });
+    for (const who of [ana, otroCoach]) await assert.rejects(mode(who, 'off', []), /entrenadores/);
+    await assert.rejects(mode(null, 'off', []), /Inicia sesión/);
+    await assert.rejects(mode(coach, 'required', ['merienda']), /inválida/);
+    assert.deepEqual((await mode(coach, 'required', ['almuerzo', 'cena', 'almuerzo'])).photo_slots?.sort(), ['almuerzo', 'cena']);
+    await assert.rejects(s.rpc(coach, 'trainer_set_photo_mode', { p_member: beto, p_mode: 'off', p_slots: [] }), /Primero actívale/);
+    // El miembro no puede cambiarse el plan por la sincronización: esa tabla no viaja.
+    await push(ana, { member_plans: [{ member_id: ana, nutrition_until: today(300) }], nutrition_plans: [{ id: 'x' }] });
+    assert.equal((await s.rpc<Access>(ana, 'my_plan')).until, today(30));
+  });
+
+  await test('Alimentación: el plan lo escribe solo el entrenador, con límites y motivo si es muy bajo', async () => {
+    for (const who of [ana, beto, otroCoach]) await assert.rejects(savePlan(who, ana), /entrenadores/);
+    await assert.rejects(savePlan(null, ana), /Inicia sesión/);
+    await assert.rejects(savePlan(coach, ana, plan({ kcal: 1100 })), /escribe el motivo/);
+    await assert.rejects(savePlan(coach, ana, plan({ rest_day: { kcal: 1000, protein_g: 100, carbs_g: 90, fat_g: 40 } })), /escribe el motivo/);
+    await assert.rejects(savePlan(coach, ana, plan({ kcal: 'muchas' })), /Faltan las metas/);
+    await assert.rejects(savePlan(coach, ana, plan({ meals: [{ slot: 'merienda', options: [] }] })), /no se entiende/);
+    await assert.rejects(savePlan(coach, ana, plan({ notes: 'x'.repeat(60000) })), /demasiado grande/);
+    const id = await savePlan(coach, ana, plan({ kcal: 1100, low_reason: 'Orden de su médica', protein_g: 9999 }));
+    assert.equal(await savePlan(coach, ana, plan({ meals: [{ slot: 'cena', options: [1, 2, 3, 4].map(() => ({ foods: Array.from({ length: 20 }, () => ({ id: 'huevo', g: 99999, u: 'u'.repeat(99), mal: 1 })) })) }] })), id, 'una persona tiene un solo plan');
+    const m = await s.rpc<MyNutrition>(ana, 'my_nutrition');
+    const meals = m.plan!.meals as { options: { foods: Record<string, unknown>[] }[] }[];
+    assert.deepEqual([meals[0].options.length, meals[0].options[0].foods.length, meals[0].options[0].foods[0]], [3, 15, { id: 'huevo', g: 3000, u: 'u'.repeat(30) }]);
+    await savePlan(coach, ana, plan({ low_reason: 'secreto del equipo', rest_day: { kcal: 1600, protein_g: 130, carbs_g: 130, fat_g: 60 } }));
+    const b = await s.rpc<MyNutrition>(ana, 'my_nutrition', { p_since: m.rev });
+    assert.deepEqual([b.plan!.name, b.plan!.kcal, (b.plan!.rest_day as { kcal: number }).kcal, b.plan!.author_name, (b.plan!.meals as unknown[]).length], ['Déficit 1.800', 1800, 1600, 'Coach Juan', 2]);
+    assert.ok(!JSON.stringify(b).includes('secreto'));
+    assert.equal('plan' in (await s.rpc<MyNutrition>(ana, 'my_nutrition', { p_since: b.rev })), false, 'si no cambió, no se vuelve a bajar');
+  });
+
+  await test('Alimentación: plantillas y alimentos del gimnasio, solo del equipo', async () => {
+    const id = await savePlan(coach, null, plan({ name: 'Volumen' }));
+    for (const who of [ana, otroCoach]) await assert.rejects(savePlan(who, null, plan({ id, name: 'Robada' })), /entrenadores|ya no existe/);
+    assert.equal(await savePlan(coach, null, plan({ id, name: 'Volumen 2' })), id);
+    const list = await s.rpc<{ id: string; name: string }[]>(coach, 'gym_nutrition_templates');
+    assert.deepEqual(list.map((t) => t.name), ['Volumen 2']);
+    await assert.rejects(s.rpc(ana, 'gym_nutrition_templates'), /entrenadores/);
+    await assert.rejects(s.rpc(null, 'gym_nutrition_templates'), /Inicia sesión|entrenadores/);
+    for (const who of [ana, otroCoach, null]) await assert.rejects(s.rpc(who, 'trainer_delete_nutrition_template', { p_id: id }), /entrenadores|ya no existe|Inicia sesión/);
+    await s.rpc(coach, 'trainer_delete_nutrition_template', { p_id: id });
+    assert.deepEqual(await s.rpc(coach, 'gym_nutrition_templates'), []);
+
+    const food = { name: 'Arepa de la casa', grp: 'Panes y arepas', kcal: 210, protein: 5, carbs: 42, fat: 2, measure: 'arepa', measure_g: 90 };
+    const save = (who: string | null, p_food_id: string | null, p_patch: unknown) => s.rpc<string>(who, 'gym_save_food', { p_food_id, p_patch });
+    await assert.rejects(save(ana, null, food), /entrenadores/);
+    await assert.rejects(save(null, null, food), /Inicia sesión|entrenadores/);
+    await assert.rejects(save(coach, null, { ...food, kcal: null }), /Faltan datos/);
+    const f = await save(coach, null, { ...food, protein: 500 });
+    await assert.rejects(save(otroCoach, f, food), /entrenadores|Alimento inválido/);
+    type Cat = { rev: number; foods: { food_id: string; protein: number; hidden: boolean }[] | null };
+    const c = await s.rpc<Cat>(ana, 'gym_catalog', { p_since: 0 });
+    assert.deepEqual([c.foods!.length, c.foods![0].food_id, c.foods![0].protein], [1, f, 100]);
+    assert.equal((await s.rpc<Cat>(ana, 'gym_catalog', { p_since: c.rev })).foods, null, 'sin cambios no se vuelve a bajar');
+    await save(coach, f, { hidden: true });
+    assert.equal((await s.rpc<Cat>(ana, 'gym_catalog', { p_since: c.rev })).foods![0].hidden, true);
+  });
+
+  await test('Alimentación: el equipo no ve nada sin autorización; con ella, solo desde ese día', async () => {
+    const log = (d: string, slot = 'almuerzo', extra = {}) => ({ id: `${d}:${slot}`, date: d, slot, status: 'ok', option: 0, foods: null, kcal: 600, protein_g: 40, photo_path: null, taken_at: null, note: null, updated_at: later(), deleted_at: null, ...extra });
+    const intake = (consent_at: string | null, extra = {}) => ({ key: 'yo', height_cm: 165, birth_year: 1995, sex: 'f', activity: 'media', goal: 'bajar', allergies: 'maní', consent_at, updated_at: later(), ...extra });
+    // Sin la casilla no se guarda nada.
+    await push(ana, { nutrition_intake: [intake(null)], nutrition_logs: [log(today())] });
+    assert.deepEqual(await rowsOf(ana, 'nutrition_intake'), []);
+    const before = await see(coach, ana);
+    assert.deepEqual([before.consent, before.access.active, before.plan!.name, before.logs, before.intake], [false, true, 'Déficit 1.800', undefined, undefined]);
+    // Con la casilla: la fecha la pone el servidor, y lo de antes sigue siendo privado.
+    await push(ana, { nutrition_intake: [intake('2020-02-31T99:99:99Z', { height_cm: 9999, sex: 'otro' })], nutrition_logs: [log(today(-3))] });
+    const own = (await rowsOf(ana, 'nutrition_intake'))[0];
+    assert.deepEqual([own.height_cm, own.sex, String(own.consent_at).slice(0, 4) === '2020'], [250, null, false]);
+    const n = await see(coach, ana);
+    assert.deepEqual([n.consent, n.intake!.allergies, n.logs!.map((l) => l.date)], [true, 'maní', [today()]]);
+    for (const who of [ana, beto, otroCoach]) await assert.rejects(see(who, ana), /entrenadores/);
+    await assert.rejects(see(null, ana), /Inicia sesión/);
+    // Editar los datos no mueve la fecha; quitar la autorización cierra todo.
+    await push(ana, { nutrition_intake: [intake(iso())] });
+    assert.equal((await rowsOf(ana, 'nutrition_intake'))[0].consent_at, own.consent_at);
+    await push(ana, { nutrition_intake: [intake(null)] });
+    assert.deepEqual([(await see(coach, ana)).consent, (await see(coach, ana)).logs], [false, undefined]);
+    await push(ana, { nutrition_intake: [intake(iso())] });
+  });
+
+  await test('Alimentación: lo que sube el celular se limpia (fechas, estados, alimentos, fotos)', async () => {
+    const at = later();
+    const base = { status: 'ok', option: null, foods: null, kcal: 1, protein_g: 1, photo_path: null, taken_at: null, note: null, updated_at: at, deleted_at: null };
+    const d = today();
+    const foto = (who: string) => `${who}/${d}/1733500000000-abc123.jpg`;
+    await push(ana, {
+      nutrition_logs: [
+        { ...base, id: `${d}:cena`, date: d, slot: 'cena', status: 'swap', option: 9, kcal: 1e9, foods: JSON.stringify([{ id: 'huevo', g: 5000, x: 1 }, { id: '../mal', g: 1 }]), photo_path: foto(ana), taken_at: at, photo_received_at: '2000-01-01T00:00:00Z' },
+        { ...base, id: `${d}:pre`, date: d, slot: 'pre', foods: '[{"id":', photo_path: foto(beto) },
+        { ...base, id: `${d}:post`, date: '2026-13-45', slot: 'post' },
+        { ...base, id: `${d}:algo`, date: d, slot: 'cena' },
+        { ...base, id: `${d}:desayuno`, date: d, slot: 'desayuno', status: 'trampa' },
+      ],
+      nutrition_days: [{ date: d, water_ml: -5, supplements: '["s1"]', hunger: 9, energy: 0, note: null, updated_at: at }, { date: 'hoy', water_ml: 1, updated_at: at }],
+      nutrition_checkins: [{ week: d, weight_kg: 9999, feeling: 9, note: 'bien', updated_at: at }],
+    });
+    const logs = Object.fromEntries((await rowsOf(ana, 'nutrition_logs')).map((l) => [l.id, l]));
+    assert.deepEqual(Object.keys(logs).sort(), [`${d}:almuerzo`, `${d}:cena`, `${d}:pre`, `${today(-3)}:almuerzo`].sort());
+    const cena = logs[`${d}:cena`];
+    assert.deepEqual([cena.option, cena.kcal, JSON.parse(cena.foods as string), cena.photo_path], [2, 10000, [{ g: 3000, id: 'huevo' }], foto(ana)]);
+    assert.ok(!String(cena.photo_received_at).startsWith('2000'), 'la hora de llegada la pone el servidor');
+    assert.deepEqual([logs[`${d}:pre`].foods, logs[`${d}:pre`].photo_path], ['[]', null], 'la foto de otra persona no se acepta');
+    // Editar la comida sin cambiar la foto no cambia la hora en que llegó.
+    await push(ana, { nutrition_logs: [{ ...base, id: `${d}:cena`, date: d, slot: 'cena', photo_path: foto(ana), taken_at: at, note: 'rico', updated_at: later() }] });
+    const again = (await rowsOf(ana, 'nutrition_logs')).find((l) => l.id === `${d}:cena`)!;
+    assert.deepEqual([again.note, again.photo_received_at], ['rico', cena.photo_received_at]);
+    const day = await rowsOf(ana, 'nutrition_days');
+    assert.deepEqual(day.map((x) => [x.date, x.water_ml, x.supplements, x.hunger, x.energy]), [[d, 0, '["s1"]', 5, 1]]);
+    assert.deepEqual((await rowsOf(ana, 'nutrition_checkins')).map((x) => [x.weight_kg, x.feeling]), [[400, 5]]);
+  });
+
+  await test('Alimentación: el resumen del equipo trae cumplimiento y peso, y al vencer se cierra', async () => {
+    type Ov = { user_id: string; active: boolean; consent: boolean; meals: number; days7: number; points7: number | null; points21: number | null; days21: number; weights: unknown[] };
+    const ov = async (who: string | null = coach) => (await s.rpc<Ov[]>(who, 'gym_nutrition_overview')).find((x) => x.user_id === ana)!;
+    await assert.rejects(ov(ana), /entrenadores/);
+    await assert.rejects(ov(null), /Inicia sesión|entrenadores/);
+    // Como si llevara 10 días: 5 cumplidas, 1 cambiada por otra opción del plan, 1 por otra cosa y 1 sin comer.
+    // (el guardián no deja retroceder la fecha: se apaga un momento para armar el caso)
+    await s.db.exec('alter table nutrition_intake disable trigger nutrition_intake_guard');
+    await s.db.query(`update nutrition_intake set consent_at = public.iso(now() - interval '10 days') where user_id = $1`, [ana]);
+    await s.db.exec('alter table nutrition_intake enable trigger nutrition_intake_guard');
+    await s.db.query(`update nutrition_plans set created_at = public.iso(now() - interval '10 days') where member_id = $1`, [ana]);
+    const row = (n: number, status: string, option: number | null = null) => ({ id: `${today(-n)}:cena`, date: today(-n), slot: 'cena', status, option, foods: null, kcal: 1, protein_g: 1, photo_path: null, taken_at: null, note: null, updated_at: later(), deleted_at: null });
+    await push(ana, { nutrition_logs: [row(1, 'ok'), row(2, 'ok'), row(3, 'swap', 1), row(4, 'swap'), row(5, 'skip'), row(9, 'ok'), row(20, 'ok')] });
+    const o = await ov();
+    assert.deepEqual([o.active, o.consent, o.meals, o.days7, o.points7, o.days21, o.points21], [true, true, 2, 7, 4.5, 10, 5.5]);
+    // Vence: el miembro deja de verlo y el equipo deja de leer. Los registros no se borran.
+    await s.db.query('update member_plans set nutrition_until = $1 where member_id = $2', [today(-1), ana]);
+    const mine = await s.rpc<MyNutrition>(ana, 'my_nutrition');
+    assert.deepEqual([mine.access.active, mine.plan], [false, null]);
+    const n = await see(coach, ana);
+    assert.deepEqual([n.access.active, n.logs, n.intake, n.plan!.name], [false, undefined, undefined, 'Déficit 1.800']);
+    assert.deepEqual([(await ov()).active, (await ov()).points7, (await ov()).weights], [false, null, []]);
+    await activate(coach, ana);
+    assert.ok((await see(coach, ana)).logs!.length > 3, 'al renovar vuelve todo');
+    // Fotos: las ve ella y su equipo mientras esté activo; nadie más. Solo ella sube.
+    const can = (who: string | null, fn: string, folder = ana) => s.rpc<boolean>(who, fn, { p_folder: folder });
+    assert.deepEqual([await can(ana, 'storage_see_meals'), await can(coach, 'storage_see_meals'), await can(beto, 'storage_see_meals'), await can(otroCoach, 'storage_see_meals'), await can(coach, 'storage_see_meals', 'x')], [true, true, false, false, false]);
+    assert.deepEqual([await can(ana, 'storage_add_meals'), await can(coach, 'storage_add_meals'), await can(beto, 'storage_add_meals', beto)], [true, false, false]);
+    await activate(coach, ana, null, false);
+    assert.deepEqual([await can(ana, 'storage_see_meals'), await can(coach, 'storage_see_meals'), await can(ana, 'storage_add_meals')], [true, false, false]);
+    await activate(coach, ana);
+    const act = await s.rpc<{ action: string }[]>(coach, 'gym_activity', { p_limit: 200 }).catch(() => []);
+    for (const a of ['nutrition_access', 'nutrition_plan', 'nutrition_template', 'nutrition_viewed', 'food_saved']) assert.ok(act.some((x) => x.action === a), `falta ${a} en la actividad`);
+  });
+
+  await test('Alimentación: al salir del gimnasio se va el plan y se borra la autorización; al borrar la cuenta, todo', async () => {
+    const caro = await s.signUp('caro@x.co', 'Caro');
+    const { member_code } = await s.rpc<{ member_code: string }>(coach, 'my_gym');
+    await s.rpc(caro, 'join_gym', { p_code: member_code });
+    await activate(coach, caro);
+    await savePlan(coach, caro);
+    const intake = { key: 'yo', height_cm: 160, consent_at: iso(), updated_at: iso() };
+    await push(caro, { nutrition_intake: [intake], nutrition_days: [{ date: today(), water_ml: 500, updated_at: iso() }] });
+    assert.equal((await see(coach, caro)).consent, true);
+    await s.rpc(coach, 'remove_member', { p_user: caro });
+    assert.deepEqual(await s.rpc(caro, 'my_plan'), { active: false });
+    assert.equal((await rowsOf(caro, 'nutrition_intake'))[0].consent_at, null, 'la autorización era para ese equipo');
+    assert.equal((await rowsOf(caro, 'nutrition_days')).length, 1, 'sus registros siguen siendo suyos');
+    await s.rpc(caro, 'join_gym', { p_code: member_code });
+    await activate(coach, caro);
+    assert.deepEqual([(await see(coach, caro)).plan, (await see(coach, caro)).consent], [null, false]);
+    await push(caro, { nutrition_intake: [{ ...intake, updated_at: later() }] });
+    await s.rpc(caro, 'delete_my_account');
+    for (const t of ['nutrition_intake', 'nutrition_logs', 'nutrition_days', 'nutrition_checkins']) {
+      assert.equal((await s.db.query(`select 1 from ${t} where user_id = $1`, [caro])).rows.length, 0, t);
+    }
+    assert.equal((await s.db.query('select 1 from member_plans where member_id = $1', [caro])).rows.length, 0);
+  });
+
   await test('Las funciones internas no se pueden llamar desde la app', async () => {
     const r = await s.db.query<{ fn: string; ok: boolean }>(
       `select p.proname as fn, has_function_privilege('authenticated', p.oid, 'execute') as ok
@@ -541,10 +746,11 @@ async function main() {
     );
     const allowed = r.rows.filter((x) => x.ok).map((x) => x.fn).sort();
     assert.deepEqual(allowed, [
-      'admin_set_base_media', 'base_catalog', 'create_gym', 'delete_my_account', 'gym_activity', 'gym_catalog', 'gym_overview', 'gym_reset_exercise', 'gym_save_exercise',
-      'gym_set_demo_media', 'is_platform_admin', 'join_gym', 'leave_gym', 'member_detail', 'my_gym', 'regenerate_code', 'remove_member', 'set_display_name',
-      'set_member_role', 'storage_gym_member', 'storage_gym_staff', 'sync_pull', 'sync_push', 'trainer_clear_member_media', 'trainer_delete_routine', 'trainer_save_routine', 'trainer_set_member_media',
-      'transfer_ownership',
+      'admin_set_base_media', 'base_catalog', 'create_gym', 'delete_my_account', 'gym_activity', 'gym_catalog', 'gym_nutrition_overview', 'gym_nutrition_templates', 'gym_overview',
+      'gym_reset_exercise', 'gym_save_exercise', 'gym_save_food', 'gym_set_demo_media', 'is_platform_admin', 'join_gym', 'leave_gym', 'member_detail', 'member_nutrition', 'my_gym',
+      'my_nutrition', 'my_plan', 'regenerate_code', 'remove_member', 'set_display_name', 'set_member_role', 'storage_add_meals', 'storage_gym_member', 'storage_gym_staff',
+      'storage_my_meals', 'storage_see_meals', 'sync_pull', 'sync_push', 'trainer_clear_member_media', 'trainer_delete_nutrition_template', 'trainer_delete_routine',
+      'trainer_save_nutrition_plan', 'trainer_save_routine', 'trainer_set_member_media', 'trainer_set_nutrition_access', 'trainer_set_photo_mode', 'transfer_ownership',
     ]);
     const anon = await s.db.query<{ n: number }>(
       `select count(*)::int as n from pg_proc p join pg_namespace n on n.oid = p.pronamespace

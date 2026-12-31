@@ -215,6 +215,48 @@ async function main() {
     catalog.clearCatalog();
   });
 
+  const nutrition = require('../src/nutrition/state') as typeof import('../src/nutrition/state');
+  const food = require('../src/db/nutrition') as typeof import('../src/db/nutrition');
+  const { bogotaDay, addDays } = require('../src/lib/nutrition') as typeof import('../src/lib/nutrition');
+  const fetchFood = (since: number) => server.rpc<import('../src/nutrition/state').RemoteNutrition>(ana, 'my_nutrition', { p_since: since });
+  const DATOS = { height_cm: 165, birth_year: 1995, sex: 'f' as const, activity: 'media' as const, goal: 'bajar' as const, allergies: 'maní', intolerances: null, preferences: null, schedule: null, budget: 'Normal', conditions: null };
+
+  await test('Alimentación: apagada para todos; al activarla llegan el acceso y el plan, y quedan sin señal', async () => {
+    assert.equal(await nutrition.syncNutrition(A, fetchFood), false);
+    assert.equal(nutrition.getNutrition().active, false);
+    const until = addDays(bogotaDay(), 30);
+    await server.rpc(coach, 'trainer_set_nutrition_access', { p_member: ana, p_enabled: true, p_until: until, p_note: 'pagó' });
+    assert.equal(await nutrition.syncNutrition(A, fetchFood), true);
+    assert.deepEqual([nutrition.getNutrition().active, nutrition.getNutrition().plan], [true, null]);
+    const plan = { name: 'Déficit', goal: 'bajar', kcal: 1800, protein_g: 130, carbs_g: 180, fat_g: 60, meals: [{ slot: 'almuerzo', options: [{ foods: [{ id: 'arroz-blanco', g: 158, q: 1, u: 'taza' }] }] }], supplements: [] };
+    await server.rpc(coach, 'trainer_save_nutrition_plan', { p_member: ana, p_plan: plan });
+    assert.equal(await nutrition.syncNutrition(A, fetchFood), true);
+    assert.equal(await nutrition.syncNutrition(A, fetchFood), false, 'sin cambios no se toca nada');
+    nutrition.clearNutrition();
+    await nutrition.loadNutrition(A); // abre la app sin señal
+    assert.deepEqual([nutrition.getNutrition().active, nutrition.getNutrition().plan?.kcal, nutrition.getNutrition().plan?.meals[0].options[0].foods[0].u], [true, 1800, 'taza']);
+  });
+
+  await test('Alimentación: los datos iniciales y la autorización llegan a un celular nuevo; quitarla le cierra la puerta al entrenador', async () => {
+    type Seen = { consent: boolean; intake?: { allergies: string } };
+    const seen = () => server.rpc<Seen>(coach, 'member_nutrition', { p_member: ana });
+    await food.saveIntake(A, DATOS);
+    await engine.syncOnce(A, transportFor(ana), ana);
+    const nuevo = await phone();
+    await engine.syncOnce(nuevo, transportFor(ana), ana);
+    const got = (await food.getIntake(nuevo))!;
+    assert.deepEqual([got.allergies, got.birth_year, !!got.consent_at], ['maní', 1995, true]);
+    assert.equal((await seen()).intake?.allergies, 'maní');
+    await food.revokeConsent(nuevo);
+    await engine.syncOnce(nuevo, transportFor(ana), ana);
+    assert.deepEqual([(await seen()).consent, (await seen()).intake], [false, undefined]);
+    await engine.syncOnce(A, transportFor(ana), ana);
+    assert.equal((await food.getIntake(A))!.consent_at, null, 'el otro celular también se entera');
+    await food.saveIntake(A, DATOS);
+    await engine.syncOnce(A, transportFor(ana), ana);
+    assert.equal((await seen()).consent, true);
+  });
+
   await test('El entrenador ve el progreso de Ana tal como entrenó', async () => {
     const o = await server.rpc<{ name: string; last_28: number; weekly_goal: number; unit: string }[]>(coach, 'gym_overview');
     const a = o.find((x) => x.name === 'Ana')!;

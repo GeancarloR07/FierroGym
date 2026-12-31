@@ -405,6 +405,7 @@ async function testMigrationV6() {
   const db = raw as never;
   await migrate(db);
   // Vuelve a dejar la base como estaba en la versión 5, con datos.
+  for (const t of ['nutrition_intake', 'nutrition_logs', 'nutrition_days', 'nutrition_checkins', 'gym_foods']) await raw.execAsync(`DROP TABLE ${t}`);
   await raw.execAsync('ALTER TABLE exercise_prefs DROP COLUMN hide_media; DROP TABLE base_media;');
   await raw.execAsync('ALTER TABLE sets DROP COLUMN duration_s; ALTER TABLE routine_exercises DROP COLUMN cardio_min; ALTER TABLE workout_exercises DROP COLUMN cardio_min;');
   await raw.execAsync('ALTER TABLE routine_exercises DROP COLUMN warmup; ALTER TABLE workout_exercises DROP COLUMN warmup; PRAGMA user_version = 5;');

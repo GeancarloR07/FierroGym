@@ -15,7 +15,7 @@ const now = () => new Date().toISOString();
 const uuid = () => randomUUID();
 
 type Op = 'insert' | 'update' | 'delete';
-async function track(db: SQLiteDatabase, table: string, id: string, op: Op) {
+export async function track(db: SQLiteDatabase, table: string, id: string, op: Op) {
   await db.runAsync('INSERT INTO outbox (table_name, row_id, op, at) VALUES (?, ?, ?, ?)', table, id, op, now());
   notifyLocalChange();
 }

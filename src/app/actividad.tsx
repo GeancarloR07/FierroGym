@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Divider, Icon, SectionLabel, Txt } from '@/components/ui';
 import { getExercise } from '@/data/exercises';
+import { dayText } from '@/lib/nutrition';
 import { cloud, friendlyError } from '@/sync/supabase';
 import { colors, spacing } from '@/theme';
 
@@ -13,7 +14,7 @@ type Event = { at: string; action: string; actor: string; target: string | null;
 const ROLE: Record<string, string> = { member: 'miembro', trainer: 'entrenador', owner: 'dueño' };
 
 /** Cada evento en una frase que se entiende sin saber nada técnico. */
-function sentence(e: Event): { text: string; icon: 'group' | 'key' | 'shield' | 'edit' | 'video' | 'hidden' | 'note' | 'info' } {
+function sentence(e: Event): { text: string; icon: 'group' | 'key' | 'shield' | 'edit' | 'video' | 'hidden' | 'note' | 'info' | 'food' } {
   const d = e.detail ?? {};
   const ex = typeof d.exercise_id === 'string' ? (d.name as string) || getExercise(d.exercise_id)?.name || 'un ejercicio' : '';
   switch (e.action) {
@@ -50,6 +51,20 @@ function sentence(e: Event): { text: string; icon: 'group' | 'key' | 'shield' | 
     }
     case 'member_video_removed':
       return { text: `${e.actor} quitó el video propio de ${ex} a ${e.target ?? `${d.count} miembros`}`, icon: 'video' };
+    case 'nutrition_access':
+      return { text: d.enabled ? `${e.actor} le activó la alimentación a ${e.target} hasta el ${dayText(String(d.until))}` : `${e.actor} le quitó la alimentación a ${e.target}`, icon: 'food' };
+    case 'nutrition_photos':
+      return { text: `${e.actor} cambió las fotos de comidas de ${e.target}`, icon: 'food' };
+    case 'nutrition_plan':
+      return { text: `${e.actor} guardó el plan de alimentación de ${e.target}`, icon: 'food' };
+    case 'nutrition_template':
+      return { text: `${e.actor} guardó la plantilla "${d.name ?? ''}"`, icon: 'food' };
+    case 'nutrition_template_removed':
+      return { text: `${e.actor} borró una plantilla de alimentación`, icon: 'food' };
+    case 'nutrition_viewed':
+      return { text: `${e.actor} vio la alimentación de ${e.target}`, icon: 'info' };
+    case 'food_saved':
+      return { text: `${e.actor} guardó el alimento ${d.name || ''}`.trim(), icon: 'food' };
     case 'demo_media':
       return { text: `${e.actor} ${d.on ? 'prendió' : 'apagó'} los GIF de demostración`, icon: 'video' };
     case 'account_deleted':

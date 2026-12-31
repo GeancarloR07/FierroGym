@@ -1,0 +1,122 @@
+import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { RefreshControl, ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { AccessSheet } from '@/components/access-sheet';
+import { Button, Card, SectionLabel, Txt } from '@/components/ui';
+import { ACTIVITIES, ageOf, bogotaDay, dayText, diffDays, goalTitle, isActive, type Intake, type StaffAccess } from '@/lib/nutrition';
+import { formatNumber } from '@/lib/units';
+import { cachedNutrition, rememberNutrition, type MemberNutrition } from '@/nutrition/member';
+import { cachedMember } from '@/state/member-cache';
+import { cloud, friendlyError } from '@/sync/supabase';
+import { colors, column, spacing } from '@/theme';
+
+/** La alimentación de un miembro, vista por su entrenador: acceso, datos, plan y cómo va. */
+export default function AlimentacionMiembro() {
+  const { member } = useLocalSearchParams<{ member: string }>();
+  const insets = useSafeAreaInsets();
+  const first = (cachedMember(member)?.profile?.name ?? 'el miembro').split(' ')[0];
+  const [d, setD] = useState<MemberNutrition | null>(cachedNutrition(member) ?? null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [sheet, setSheet] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const r = await cloud.rpc<MemberNutrition>('member_nutrition', { p_member: member });
+      rememberNutrition(member, r);
+      setD(r);
+      setError(null);
+    } catch (e) {
+      setError(friendlyError(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [member]);
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load]),
+  );
+
+  if (!d) {
+    return (
+      <View style={{ ...column, padding: spacing[6], gap: spacing[3] }}>
+        <Stack.Screen options={{ title: `Alimentación de ${first}` }} />
+        <Txt style={{ color: colors.inkMuted }}>{error ?? 'Cargando…'}</Txt>
+        {error ? <Button title="Reintentar" onPress={load} /> : null}
+      </View>
+    );
+  }
+
+  const today = bogotaDay();
+  const active = isActive(d.access, today);
+  const left = d.access.until ? diffDays(today, d.access.until) : null;
+
+  return (
+    <ScrollView
+      contentContainerStyle={{ ...column, paddingBottom: insets.bottom + spacing[8] }}
+      refreshControl={<RefreshControl refreshing={loading} onRefresh={load} tintColor={colors.brasa} />}>
+      <Stack.Screen options={{ title: `Alimentación de ${first}` }} />
+      <Card style={{ marginHorizontal: spacing[4], marginTop: spacing[2] }}>
+        <Txt variant="subtitulo">{active ? `Activa hasta el ${dayText(d.access.until!, today)}` : d.access.until && left! < 0 ? `Venció el ${dayText(d.access.until, today)}` : 'No está activada'}</Txt>
+        <Txt style={{ color: colors.inkMuted }}>
+          {active ? (left! <= 7 ? `${left === 0 ? 'Vence hoy' : left === 1 ? 'Vence mañana' : `Vence en ${left} días`}. ` : '') + 'Al vencer se le esconde sola.' : `Al activarla, a ${first} le aparece la pestaña Nutrición.`}
+        </Txt>
+        {d.access.note ? <Txt variant="caption">Tu nota: {d.access.note}</Txt> : null}
+        <Button title={active ? 'Renovar o quitar' : 'Activar'} variant={active ? 'secondary' : 'primary'} style={active ? { backgroundColor: colors.acero } : undefined} onPress={() => setSheet(true)} />
+      </Card>
+
+      {active && !d.consent ? (
+        <Card style={{ marginHorizontal: spacing[4], marginTop: spacing[3] }}>
+          <Txt variant="bodyStrong">{first} todavía no ha enviado sus datos</Txt>
+          <Txt style={{ color: colors.inkMuted }}>La app se los pide en la pestaña Nutrición: estatura, objetivo, alergias y horarios.</Txt>
+        </Card>
+      ) : null}
+      {d.intake ? <IntakeCard intake={d.intake} kg={d.weights?.at(-1)?.kg ?? null} first={first} /> : null}
+
+      <AccessSheet
+        visible={sheet}
+        onClose={() => setSheet(false)}
+        member={member}
+        first={first}
+        access={d.access}
+        onDone={(access: StaffAccess) => {
+          setD({ ...d, access });
+          load();
+        }}
+      />
+    </ScrollView>
+  );
+}
+
+function IntakeCard({ intake, kg, first }: { intake: Intake; kg: number | null; first: string }) {
+  const rows = [
+    ['Objetivo', goalTitle(intake.goal)],
+    ['Se mueve', ACTIVITIES.find((a) => a.key === intake.activity)?.title],
+    ['Alergias', intake.allergies],
+    ['Le cae mal', intake.intolerances],
+    ['Prefiere', intake.preferences],
+    ['Horarios', intake.schedule],
+    ['Presupuesto', intake.budget],
+    ['Salud', intake.conditions],
+  ].filter((r): r is [string, string] => !!r[1]);
+  return (
+    <>
+      <SectionLabel>Datos de {first}</SectionLabel>
+      <Card style={{ marginHorizontal: spacing[4] }}>
+        <Txt variant="bodyStrong">
+          {[intake.sex === 'm' ? 'Hombre' : intake.sex === 'f' ? 'Mujer' : null, intake.birth_year ? `${ageOf(intake.birth_year)} años` : null, intake.height_cm ? `${formatNumber(intake.height_cm, 0)} cm` : null, kg ? `${formatNumber(kg)} kg` : null].filter(Boolean).join(' · ')}
+        </Txt>
+        {rows.map(([k, v]) => (
+          <View key={k} style={{ flexDirection: 'row', gap: spacing[3] }}>
+            <Txt style={{ color: colors.inkMuted, width: 96 }}>{k}</Txt>
+            <Txt style={{ flex: 1 }}>{v}</Txt>
+          </View>
+        ))}
+      </Card>
+    </>
+  );
+}

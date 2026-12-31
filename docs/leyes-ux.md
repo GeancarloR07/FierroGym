@@ -98,3 +98,13 @@ En el computador, el menú va a la izquierda y el contenido no pasa de 680 px (`
 | **Divulgación progresiva** | Ocultar un video vive en ⋯. Al grabar, "¿Para quién?" solo pregunta algo más si dices "Solo algunos miembros". |
 | **Control y deshacer** | Ocultar se deshace desde el mismo sitio o desde "Videos ocultos". El video de una persona vuelve al del gimnasio con un toque. |
 | **Prevención de errores** | Vista previa "Así lo verán tus miembros" antes de subir, y guía cuadrada con cuenta regresiva de 3 s al grabar. |
+
+## Fase 5.4: alimentación
+
+| Ley | Dónde |
+|---|---|
+| **Ockham** | La pestaña Nutrición no existe para quien no la tiene activada. Al vencer, se esconde sola: no hay pantallas bloqueadas ni avisos de "renueva". |
+| **Carga cognitiva** | Los datos iniciales son 5 preguntas, una por pantalla, y casi todo se responde tocando (`app/nutricion/datos.tsx`). |
+| **Jakob** | Una sola casilla de autorización, donde uno la espera: al final, junto al botón de enviar. |
+| **Efecto por defecto** | Activar ya viene en "1 mes" y dice la fecha exacta en que termina (`components/access-sheet.tsx`). |
+| **Von Restorff** | En Equipo solo se resalta lo que pide acción: vence en 3 días, falta su plan, cumplió poco. |

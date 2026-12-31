@@ -18,12 +18,14 @@ import { SyncProvider, useSync } from '@/sync/provider';
 import { colors, column, fonts } from '@/theme';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { loadCatalog } from '@/gym/catalog';
+import { loadNutrition } from '@/nutrition/state';
 
 // Antes de mostrar cualquier pantalla: base al día y biblioteca del gimnasio cargada
 // (así ninguna lista se dibuja con el catálogo equivocado).
 async function initDb(db: SQLiteDatabase) {
   await migrate(db);
   await loadCatalog(db);
+  await loadNutrition(db);
 }
 
 SplashScreen.preventAutoHideAsync();
@@ -137,6 +139,8 @@ export default function RootLayout() {
                 <Stack.Screen name="ajustes/datos" options={{ title: 'Mis datos' }} />
                 <Stack.Screen name="miembro/[id]" options={{ title: '' }} />
                 <Stack.Screen name="ajustes/videos" options={{ title: 'Videos ocultos' }} />
+                <Stack.Screen name="miembro/alimentacion" options={{ title: 'Alimentación' }} />
+                <Stack.Screen name="nutricion/datos" options={{ title: 'Mis datos' }} />
                 <Stack.Screen name="miembro/video" options={{ title: 'Video para el miembro' }} />
                 <Stack.Screen name="miembro/rutina" options={{ title: 'Rutina para el miembro' }} />
                 <Stack.Screen name="biblioteca/index" options={{ title: 'Ejercicios del gimnasio' }} />

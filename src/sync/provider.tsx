@@ -13,6 +13,7 @@ import { deleteLocalPhotoFiles, syncPhotos } from './photos';
 import { mediaPaths } from '@/data/exercises';
 import { clearCatalog, loadCatalog, syncBase, syncCatalog } from '@/gym/catalog';
 import { deleteLocalGymMedia, prefetchGymMedia, pruneGymMedia } from '@/gym/media';
+import { clearNutrition, syncNutrition } from '@/nutrition/state';
 import { cancelAllReminders } from '@/state/reminders';
 import { cloud, friendlyError, supabase, supabaseFiles, supabaseTransport } from './supabase';
 
@@ -111,7 +112,9 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     const gym = await syncCatalog(db, (since) => cloud.rpc('gym_catalog', { p_since: since }));
     // El catálogo base es aparte: si falla (nube sin la migración 0007), lo demás sigue.
     const base = await syncBase(db, (since) => cloud.rpc('base_catalog', { p_since: since })).catch(() => false);
-    if (gym || base) {
+    // Alimentación: acceso y plan (falla si la nube no tiene la migración 0009; lo demás sigue).
+    const food = await syncNutrition(db, (since) => cloud.rpc('my_nutrition', { p_since: since })).catch(() => false);
+    if (gym || base || food) {
       pruneGymMedia(mediaPaths());
       notifyRemoteChange();
     }
@@ -289,6 +292,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     deleteLocalGymMedia();
     await wipeLocal(db);
     clearCatalog();
+    clearNutrition();
     setIsAdmin(false);
     setMembership(null);
     setDisplayName('');
@@ -307,6 +311,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       deleteLocalGymMedia();
       await wipeLocal(db);
       clearCatalog();
+    clearNutrition();
     setIsAdmin(false);
       setMembership(null);
       setDisplayName('');
@@ -333,6 +338,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     deleteLocalGymMedia();
     await wipeLocal(db);
     clearCatalog();
+    clearNutrition();
     setIsAdmin(false);
     setMembership(null);
     setDisplayName('');
