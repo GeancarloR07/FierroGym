@@ -1,5 +1,6 @@
 import { Image } from 'expo-image';
 
+import { CARDIO_EXTRA, CARDIO_NAMES } from './cardio';
 import raw from './exercises.json';
 import { THUMBS } from './thumbs';
 import type { ExerciseKind } from '@/lib/rest';
@@ -42,7 +43,7 @@ export type GymExerciseRow = {
   updated_at: string;
 };
 
-export const EXERCISES = raw as Exercise[];
+export const EXERCISES: Exercise[] = [...(raw as Exercise[]).map((e) => (CARDIO_NAMES[e.id] ? { ...e, name: CARDIO_NAMES[e.id] } : e)), ...CARDIO_EXTRA];
 
 const BY_ID = new Map(EXERCISES.map((e) => [e.id, e]));
 

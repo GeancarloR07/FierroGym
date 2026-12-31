@@ -11,6 +11,7 @@ import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { migrate } from '@/db/schema';
+import { CardioTimerProvider } from '@/state/cardio-timer';
 import { RestTimerProvider, setupNotifications } from '@/state/rest-timer';
 import { SettingsProvider, useSettings } from '@/state/settings';
 import { SyncProvider, useSync } from '@/sync/provider';
@@ -83,6 +84,7 @@ export default function RootLayout() {
             <SyncProvider>
             <SplashGate />
             <RestTimerProvider>
+            <CardioTimerProvider>
               <StatusBar style="light" />
               <Stack
                 screenOptions={{
@@ -123,6 +125,7 @@ export default function RootLayout() {
                 <Stack.Screen name="cuerpo/reporte" options={{ title: '' }} />
                 <Stack.Screen name="logros" options={{ title: '' }} />
                 <Stack.Screen name="mes" options={{ title: 'Tu mes' }} />
+                <Stack.Screen name="cardio" options={{ title: 'Cardio' }} />
                 <Stack.Screen name="historial" options={{ title: 'Entrenos anteriores' }} />
                 <Stack.Screen name="musculos" options={{ title: 'Músculos de la semana' }} />
                 <Stack.Screen name="cuenta" options={{ title: 'Tu cuenta' }} />
@@ -139,6 +142,7 @@ export default function RootLayout() {
                 <Stack.Screen name="biblioteca/grabar" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
                 <Stack.Screen name="actividad" options={{ title: 'Actividad del gimnasio' }} />
               </Stack>
+            </CardioTimerProvider>
             </RestTimerProvider>
             </SyncProvider>
           </SettingsProvider>

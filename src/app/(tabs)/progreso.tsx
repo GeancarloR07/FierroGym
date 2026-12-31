@@ -8,8 +8,9 @@ import { TabScreen } from '@/components/screen';
 import { afterClose, Sheet } from '@/components/sheet';
 import { Button, Card, Divider, ExerciseThumb, Icon, LinkRow, Row, SectionLabel, Txt } from '@/components/ui';
 import { getExercise } from '@/data/exercises';
-import { allRecords, listMeasurements, listPhotoSessions, trainedExercises, weekMuscles } from '@/db/progress';
+import { allRecords, listMeasurements, listPhotoSessions, trainedExercises, weekCardio, weekMuscles } from '@/db/progress';
 import { useCatalogVersion } from '@/gym/version';
+import { cardioMinutes } from '@/lib/cardio';
 import { gainOf } from '@/lib/progression';
 import { BODY_UNIT, formatNumber, formatWeight, fromKg } from '@/lib/units';
 import { nextReevalDate } from '@/state/reminders';
@@ -26,18 +27,19 @@ export default function Progreso() {
   const [picked, setPickedId] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
   const { data } = useLoad(async () => {
-    const [week, records, exercises, ms, photos] = await Promise.all([
+    const [week, records, exercises, ms, photos, cardio] = await Promise.all([
       weekMuscles(db),
       allRecords(db),
       trainedExercises(db),
       listMeasurements(db),
       listPhotoSessions(db),
+      weekCardio(db),
     ]);
-    return { week, records, exercises, ms, photos };
+    return { week, records, exercises, ms, photos, cardio };
   }, [db]);
 
   if (!data || !settings) return <TabScreen title="Progreso">{null}</TabScreen>;
-  const { week, records, exercises, ms, photos } = data;
+  const { week, records, exercises, ms, photos, cardio } = data;
   const unit = settings.unit;
   const lastW = ms.filter((m) => m.weightKg != null).at(-1);
   const lastCheck = [ms.at(-1)?.measuredAt, photos.at(-1)?.takenAt].filter(Boolean).sort().at(-1);
@@ -100,6 +102,8 @@ export default function Progreso() {
           detail={week.workouts === 0 ? 'Todavía no entrenas esta semana' : `${week.workouts} ${week.workouts === 1 ? 'entreno' : 'entrenos'} desde el lunes`}
           onPress={() => router.push('/musculos')}
         />
+        <Divider />
+        <LinkRow icon="timer" title={cardio ? `Cardio esta semana: ${cardioMinutes(cardio)} min` : 'Cardio'} detail={cardio ? undefined : 'Todavía no haces esta semana'} onPress={() => router.push('/cardio')} />
         <Divider />
         <LinkRow
           icon="scale"

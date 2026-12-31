@@ -38,7 +38,7 @@ export async function setupNotifications() {
     // Sin `sound`: Android usa el sonido de notificación del sistema. Pasar 'default'
     // hace que busque un archivo llamado así y falle (era el error del canal).
     await Notifications.setNotificationChannelAsync('descanso', {
-      name: 'Fin del descanso',
+      name: 'Descanso y cardio',
       importance: Notifications.AndroidImportance.HIGH,
       vibrationPattern: PATTERN,
       enableVibrate: true,
@@ -54,11 +54,12 @@ export async function askNotificationPermission() {
   return res.granted;
 }
 
-async function schedule(seconds: number, label: string, sound: boolean): Promise<string | null> {
+/** Aviso local dentro de `seconds` segundos. Lo usan el descanso y el cronómetro de cardio. */
+export async function scheduleNotification(seconds: number, title: string, body: string, sound: boolean): Promise<string | null> {
   if (!canNotify || seconds < 1) return null;
   try {
     return await Notifications.scheduleNotificationAsync({
-      content: { title: 'Se acabó el descanso', body: `Siguiente: ${label}`, sound },
+      content: { title, body, sound },
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
         seconds: Math.round(seconds),
@@ -70,7 +71,10 @@ async function schedule(seconds: number, label: string, sound: boolean): Promise
   }
 }
 
-async function cancel(id: string | null) {
+const scheduleRest = (seconds: number, label: string, sound: boolean) =>
+  scheduleNotification(seconds, 'Se acabó el descanso', `Siguiente: ${label}`, sound);
+
+export async function cancelNotification(id: string | null) {
   if (canNotify && id) await Notifications.cancelScheduledNotificationAsync(id).catch(() => {});
 }
 
@@ -145,8 +149,8 @@ export function RestTimerProvider({ children }: { children: ReactNode }) {
 
   const start = useCallback(
     async (seconds: number, label: string) => {
-      await cancel(restRef.current?.notificationId ?? null);
-      const notificationId = await schedule(seconds, label, prefs.current.sound);
+      await cancelNotification(restRef.current?.notificationId ?? null);
+      const notificationId = await scheduleRest(seconds, label, prefs.current.sound);
       await persist({ endAt: Date.now() + seconds * 1000, total: seconds, label, notificationId });
       setNowMs(Date.now());
     },
@@ -158,16 +162,16 @@ export function RestTimerProvider({ children }: { children: ReactNode }) {
       const r = restRef.current;
       if (!r) return;
       const left = Math.max(0, (r.endAt - Date.now()) / 1000 + delta);
-      await cancel(r.notificationId);
+      await cancelNotification(r.notificationId);
       if (left <= 0) return persist(null);
-      const notificationId = await schedule(left, r.label, prefs.current.sound);
+      const notificationId = await scheduleRest(left, r.label, prefs.current.sound);
       await persist({ ...r, endAt: Date.now() + left * 1000, total: Math.max(r.total + delta, left), notificationId });
     },
     [persist],
   );
 
   const skip = useCallback(async () => {
-    await cancel(restRef.current?.notificationId ?? null);
+    await cancelNotification(restRef.current?.notificationId ?? null);
     await persist(null);
   }, [persist]);
 

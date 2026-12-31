@@ -3,7 +3,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { BACKUP_TABLES, SCHEMA_VERSION } from './schema';
 
 // Ajustes que son del celular, no del usuario: no viajan en el respaldo.
-const LOCAL_SETTINGS = ['rest', 'reeval_notification'];
+const LOCAL_SETTINGS = ['rest', 'cardio', 'reeval_notification'];
 // …ni el estado de la sincronización (sync_*): es de este celular y esta sesión.
 const isLocal = (key: unknown) => LOCAL_SETTINGS.includes(String(key)) || String(key).startsWith('sync_');
 

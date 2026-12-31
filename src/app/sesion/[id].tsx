@@ -10,6 +10,7 @@ import { AchievementBadge } from '@/components/achievement';
 import { allRecords, syncAchievements } from '@/db/progress';
 import { ACHIEVEMENTS } from '@/lib/motivation';
 import { getWorkout, listHistory } from '@/db/repo';
+import { cardioMinutes, formatStopwatch } from '@/lib/cardio';
 import { SET_TYPE_LABEL, volumeKg } from '@/lib/prefill';
 import { formatDuration } from '@/lib/rest';
 import { formatNumber, fromKg } from '@/lib/units';
@@ -44,6 +45,8 @@ export default function Sesion() {
   const allSets = exercises.flatMap((e) => e.sets);
   const minutes = workout.finishedAt ? (new Date(workout.finishedAt).getTime() - new Date(workout.startedAt).getTime()) / 60000 : 0;
   const vol = fromKg(volumeKg(allSets), unit);
+  const lifts = allSets.filter((s) => s.type !== 'warmup' && s.durationS == null).length;
+  const cardioS = allSets.reduce((t, s) => t + (s.durationS ?? 0), 0);
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: spacing[8] * 2 }}>
@@ -97,8 +100,9 @@ export default function Sesion() {
 
       <View style={styles.stats}>
         <Stat label="Duración" value={formatDuration(minutes)} />
-        <Stat label="Series" value={String(allSets.filter((s) => s.type !== 'warmup').length)} />
-        <Stat label={`Peso total (${unit})`} value={formatNumber(Math.round(vol))} />
+        {lifts || !cardioS ? <Stat label="Series" value={String(lifts)} /> : null}
+        {cardioS ? <Stat label="Cardio" value={`${cardioMinutes(cardioS)} min`} /> : null}
+        {lifts || !cardioS ? <Stat label={`Peso total (${unit})`} value={formatNumber(Math.round(vol))} /> : null}
       </View>
 
       {exercises.map((we) => {
@@ -113,6 +117,14 @@ export default function Sesion() {
               </Txt>
             </View>
             {we.sets.map((s) => {
+              if (s.durationS != null) {
+                return (
+                  <View key={s.id} style={styles.setRow}>
+                    <Txt variant="bodyStrong" style={{ fontVariant: ['tabular-nums'] }}>{formatStopwatch(s.durationS)}</Txt>
+                    <Txt variant="caption">{s.durationS >= 3600 ? 'horas' : 'minutos'}</Txt>
+                  </View>
+                );
+              }
               if (s.type !== 'warmup') n += 1;
               return (
                 <View key={s.id} style={styles.setRow}>

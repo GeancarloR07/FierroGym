@@ -6,7 +6,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { CardioPicker } from '@/components/cardio-picker';
 import { AllExercises } from '@/components/entreno/all-exercises';
+import { CardioRunning, CardioView } from '@/components/entreno/cardio-view';
 import { ExerciseView, type Values } from '@/components/entreno/exercise-view';
 import { RecordToast, type RecordHit } from '@/components/record-toast';
 import { RestBar } from '@/components/rest-bar';
@@ -16,6 +18,7 @@ import { bestBefore, exerciseSessions } from '@/db/progress';
 import {
   addSet,
   addWarmups,
+  addWorkoutExercises,
   clearWarmups,
   deleteSet,
   discardWorkout,
@@ -27,6 +30,7 @@ import {
   removeWorkoutExercise,
   setExerciseNote,
   setRestPref,
+  setWorkoutExerciseCardio,
   toggleSupersetWithNext,
   updateSet,
   type SetRow,
@@ -40,6 +44,7 @@ import { formatDuration, resolveRest, WARMUP_REST } from '@/lib/rest';
 import { formatWeight, fromKg, toKg } from '@/lib/units';
 import { firstForMuscle, nextWarmup, resolveWarmupMode } from '@/lib/warmup';
 import { afterSet, firstPending, progressOf, upcoming, type Focus } from '@/lib/workout-flow';
+import { useCardioTimer } from '@/state/cardio-timer';
 import { useSafeKeepAwake } from '@/state/keep-awake';
 import { useRestTimer } from '@/state/rest-timer';
 import { useSettings } from '@/state/settings';
@@ -55,6 +60,7 @@ type Data = {
 };
 
 const isWarmup = (s: { type: SetRow['type'] }) => s.type === 'warmup';
+const isCardio = (we: { exerciseId: string }) => getExercise(we.exerciseId)?.kind === 'cardio';
 
 export default function Entreno() {
   useSafeKeepAwake();
@@ -62,10 +68,12 @@ export default function Entreno() {
   const insets = useSafeAreaInsets();
   const { settings } = useSettings();
   const rest = useRestTimer();
+  const cardio = useCardioTimer();
   const [data, setData] = useState<Data | null>(null);
   const [focus, setFocus] = useState<Focus | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const [addingCardio, setAddingCardio] = useState(false);
   const [dismissed, setDismissed] = useState<string[]>([]);
   const [prSets, setPrSets] = useState<string[]>([]);
   const [hit, setHit] = useState<RecordHit | null>(null);
@@ -104,7 +112,7 @@ export default function Entreno() {
     const suggestions: Record<string, Suggestion> = {};
     for (const we of w.exercises) {
       const sessions = histories[ids.indexOf(we.exerciseId)];
-      if (we.progression === 'none') {
+      if (we.progression === 'none' || isCardio(we)) {
         suggestions[we.id] = null;
         continue;
       }
@@ -153,6 +161,7 @@ export default function Entreno() {
     return estimateMinutes(
       data.exercises.flatMap((we) => {
         const ex = getExercise(we.exerciseId);
+        if (ex?.kind === 'cardio') return [{ sets: 0, restSeconds: 0, cardio: true, cardioMin: we.cardioMin }];
         const warm = we.sets.filter(isWarmup).length;
         return [{ sets: warm, restSeconds: WARMUP_REST }, {
           sets: we.sets.length - warm,
@@ -173,7 +182,10 @@ export default function Entreno() {
   }
 
   const { workout, exercises } = data;
-  const work = exercises.flatMap((e) => e.sets).filter((s) => !isWarmup(s));
+  const work = exercises.filter((e) => !isCardio(e)).flatMap((e) => e.sets).filter((s) => !isWarmup(s));
+  // El cardio cuenta con solo tener tiempo, aunque no hayan tocado "Terminar".
+  const cardioSets = exercises.filter(isCardio).flatMap((e) => e.sets);
+  const didCardio = cardioSets.some((s) => s.done || !!s.durationS || cardio.watch?.setId === s.id);
   const doneCount = work.filter((s) => s.done).length;
   const totalSets = work.length;
 
@@ -190,7 +202,7 @@ export default function Entreno() {
 
   /** Pone aproximaciones en pantalla al instante y las guarda. Devuelve las filas nuevas. */
   function insertWarmups(we: WorkoutExerciseRow, drafts: { weightKg: number | null; reps: number | null }[]): SetRow[] {
-    const rows: SetRow[] = drafts.map((d) => ({ id: randomUUID(), position: 0, type: 'warmup', weightKg: d.weightKg, reps: d.reps, rir: null, done: false }));
+    const rows: SetRow[] = drafts.map((d) => ({ id: randomUUID(), position: 0, type: 'warmup', weightKg: d.weightKg, reps: d.reps, rir: null, durationS: null, done: false }));
     setData((d) =>
       d && {
         ...d,
@@ -300,14 +312,29 @@ export default function Entreno() {
     setFocus(step.focus ?? { weId: we.id, setId: null });
   }
 
+  function completeCardio(we: WorkoutExerciseRow, set: SetRow, seconds: number) {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    if (cardio.watch?.setId === set.id) cardio.discard();
+    patchSet(we.id, set.id, { durationS: seconds, done: true });
+    setFocus(afterSet(exercises, we.id, set.id).focus ?? { weId: we.id, setId: null });
+  }
+
+  async function addCardio(exerciseId: string) {
+    const [id] = await enqueue(() => addWorkoutExercises(db, workout.id, [exerciseId]));
+    await load();
+    setFocus({ weId: id, setId: null });
+    setShowAll(false);
+  }
+
   function terminar() {
     const pending = totalSets - doneCount;
-    const onlyWarmups = doneCount === 0 && exercises.some((e) => e.sets.some((s) => s.done));
+    const nothing = doneCount === 0 && !didCardio;
+    const onlyWarmups = nothing && exercises.some((e) => e.sets.some((s) => s.done));
     ask(
       '¿Terminar el entreno?',
       onlyWarmups
         ? 'Solo hiciste series de aproximación. Si terminas, el entreno se descarta.'
-        : doneCount === 0
+        : nothing
           ? 'No has completado ninguna serie. Si terminas, el entreno se descarta.'
           : pending > 0
             ? `Quedan ${pending} series sin completar; no se guardan.`
@@ -315,8 +342,9 @@ export default function Entreno() {
       'Terminar',
       async () => {
         await rest.skip();
+        await cardio.pause(); // si estaba corriendo, el tiempo queda guardado
         await queue.current;
-        if (doneCount === 0) {
+        if (nothing) {
           await discardWorkout(db, workout.id);
           leave();
           return;
@@ -332,6 +360,7 @@ export default function Entreno() {
   function descartar() {
     ask('¿Descartar este entreno?', 'Se borra todo lo que registraste hoy. No se puede deshacer.', 'Descartar', async () => {
       await rest.skip();
+      await cardio.discard();
       await queue.current;
       await discardWorkout(db, workout.id);
       leave();
@@ -377,7 +406,7 @@ export default function Entreno() {
           {exercises.length ? (
             <>
               <Txt style={{ color: colors.inkMuted }}>
-                Llevas {formatDuration(elapsed)} de unos {formatDuration(estimate)} · {doneCount} de {totalSets} series
+                Llevas {formatDuration(elapsed)} de unos {formatDuration(estimate)}{totalSets ? ` · ${doneCount} de ${totalSets} series` : ''}
               </Txt>
               <AllExercises exercises={exercises} currentId={focus?.weId ?? null} onPick={goTo} />
             </>
@@ -390,12 +419,19 @@ export default function Entreno() {
             variant={exercises.length ? 'secondary' : 'primary'}
             onPress={() => router.push({ pathname: '/ejercicios', params: { workoutId: workout.id } })}
           />
+          <Button title="Agregar cardio" icon="timer" onPress={() => setAddingCardio(true)} />
           {exercises.length ? <Button title="Terminar entreno" variant="primary" onPress={terminar} /> : null}
           <Button title="Descartar entreno" variant="ghost" onPress={descartar} />
         </ScrollView>
         <View style={{ ...column, padding: spacing[4], paddingBottom: insets.bottom + spacing[3] }}>
           <RestBar />
         </View>
+        <CardioPicker
+          visible={addingCardio}
+          onClose={() => setAddingCardio(false)}
+          onPick={addCardio}
+          onOther={() => router.push({ pathname: '/ejercicios', params: { workoutId: workout.id, part: 'Cardio' } })}
+        />
         <RecordToast hit={hit} onDone={() => setHit(null)} />
       </View>
     );
@@ -409,6 +445,40 @@ export default function Entreno() {
   const partners = we.supersetGroup
     ? exercises.filter((e) => e.supersetGroup === we.supersetGroup && e.id !== we.id).map((e) => getExercise(e.exerciseId)?.name ?? '')
     : [];
+  const running = cardio.watch ? exercises.find((e) => e.sets.some((s) => s.id === cardio.watch!.setId)) : null;
+  const whenDone = next ? { title: `Seguir con ${nextName}`, onPress: () => goTo(next.id) } : { title: 'Terminar entreno', onPress: terminar };
+  const undo = (set: SetRow) => {
+    patchSet(we.id, set.id, { done: false });
+    setPrSets((p) => p.filter((id) => id !== set.id));
+    setFocus({ weId: we.id, setId: set.id });
+  };
+  const saveNote = async (n: string) => {
+    await setExerciseNote(db, we.exerciseId, n);
+    await load();
+  };
+  const remove = () =>
+    ask(`¿Quitar ${ex.name}?`, ex.kind === 'cardio' ? 'Se borra el tiempo de hoy.' : 'Se borran sus series de hoy.', 'Quitar', async () => {
+      if (running?.id === we.id) await cardio.discard();
+      await removeWorkoutExercise(db, we.id);
+      await load();
+    }, { destructive: true });
+  const footerLinks = (
+    <View style={{ backgroundColor: colors.yunque, borderRadius: radius.lg, overflow: 'hidden', marginTop: spacing[3] }}>
+      {next && nextName ? (
+        <Row onPress={() => goTo(next.id)} accessibilityRole="button" accessibilityLabel={`Después sigue ${nextName}`}>
+          <View style={{ flex: 1 }}>
+            <Txt variant="caption">Después sigue</Txt>
+            <Txt variant="bodyStrong">{nextName}</Txt>
+          </View>
+          <Icon name="right" color={colors.inkMuted} />
+        </Row>
+      ) : null}
+      <Row onPress={() => setShowAll(true)} accessibilityRole="button" accessibilityLabel="Ver todos los ejercicios, agregar o terminar" style={{ minHeight: TOUCH + 4 }}>
+        <Txt variant="bodyStrong" style={{ flex: 1 }}>Ver todos, agregar o terminar</Txt>
+        <Icon name="list" color={colors.inkMuted} />
+      </Row>
+    </View>
+  );
 
   return (
     <View style={{ flex: 1 }}>
@@ -424,6 +494,29 @@ export default function Entreno() {
           );
         })}
       </View>
+      {running && running.id !== we.id ? <CardioRunning onPress={() => goTo(running.id)} /> : null}
+      {ex.kind === 'cardio' ? (
+        <CardioView
+          key={we.id}
+          we={we}
+          ex={ex}
+          note={data.notes[we.exerciseId] ?? ''}
+          menuOpen={menuOpen}
+          onCloseMenu={() => setMenuOpen(false)}
+          onPatch={(setId, patch) => patchSet(we.id, setId, patch)}
+          onComplete={(set, seconds) => completeCardio(we, set, seconds)}
+          onUndo={undo}
+          onGoal={(minutes) => {
+            setData((d) => d && { ...d, exercises: d.exercises.map((e) => (e.id === we.id ? { ...e, cardioMin: minutes } : e)) });
+            enqueue(() => setWorkoutExerciseCardio(db, we.id, minutes)).catch(() => {});
+          }}
+          onNote={saveNote}
+          onRemove={remove}
+          onReload={load}
+          whenDone={whenDone}>
+          {footerLinks}
+        </CardioView>
+      ) : (
       <ExerciseView
         key={we.id}
         we={we}
@@ -450,11 +543,7 @@ export default function Entreno() {
         onFocus={(setId) => setFocus({ weId: we.id, setId })}
         onPatch={(setId, patch) => patchSet(we.id, setId, patch)}
         onComplete={(set, values) => complete(we, set, values)}
-        onUndo={(set) => {
-          patchSet(we.id, set.id, { done: false });
-          setPrSets((p) => p.filter((id) => id !== set.id));
-          setFocus({ weId: we.id, setId: set.id });
-        }}
+        onUndo={undo}
         onApply={(s) => applySuggestion(we, s)}
         onDismiss={() => setDismissed((d) => [...d, we.id])}
         onWarmupPatch={(suggested, k, patch) => {
@@ -483,38 +572,17 @@ export default function Entreno() {
           await setRestPref(db, we.exerciseId, s);
           await load();
         }}
-        onNote={async (n) => {
-          await setExerciseNote(db, we.exerciseId, n);
-          await load();
-        }}
+        onNote={saveNote}
         onSuperset={async () => {
           await toggleSupersetWithNext(db, workout.id, we.id);
           await load();
         }}
-        canSuperset={at < exercises.length - 1}
-        onRemove={() =>
-          ask(`¿Quitar ${ex.name}?`, 'Se borran sus series de hoy.', 'Quitar', async () => {
-            await removeWorkoutExercise(db, we.id);
-            await load();
-          }, { destructive: true })
-        }
-        whenDone={next ? { title: `Seguir con ${nextName}`, onPress: () => goTo(next.id) } : { title: 'Terminar entreno', onPress: terminar }}>
-        <View style={{ backgroundColor: colors.yunque, borderRadius: radius.lg, overflow: 'hidden', marginTop: spacing[3] }}>
-          {next && nextName ? (
-            <Row onPress={() => goTo(next.id)} accessibilityRole="button" accessibilityLabel={`Después sigue ${nextName}`}>
-              <View style={{ flex: 1 }}>
-                <Txt variant="caption">Después sigue</Txt>
-                <Txt variant="bodyStrong">{nextName}</Txt>
-              </View>
-              <Icon name="right" color={colors.inkMuted} />
-            </Row>
-          ) : null}
-          <Row onPress={() => setShowAll(true)} accessibilityRole="button" accessibilityLabel="Ver todos los ejercicios, agregar o terminar" style={{ minHeight: TOUCH + 4 }}>
-            <Txt variant="bodyStrong" style={{ flex: 1 }}>Ver todos, agregar o terminar</Txt>
-            <Icon name="list" color={colors.inkMuted} />
-          </Row>
-        </View>
+        canSuperset={at < exercises.length - 1 && !isCardio(exercises[at + 1])}
+        onRemove={remove}
+        whenDone={whenDone}>
+        {footerLinks}
       </ExerciseView>
+      )}
       <RecordToast hit={hit} onDone={() => setHit(null)} />
     </View>
   );

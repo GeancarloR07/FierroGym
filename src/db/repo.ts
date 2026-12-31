@@ -108,6 +108,8 @@ export type RoutineExercise = {
   progression: Progression;
   /** Lo fija el entrenador. null = el ajuste del usuario. */
   warmup: WarmupMode | null;
+  /** Minutos meta si es cardio. null = sin meta. */
+  cardioMin: number | null;
 };
 
 export async function getRoutine(db: SQLiteDatabase, id: string) {
@@ -118,7 +120,7 @@ export async function getRoutine(db: SQLiteDatabase, id: string) {
   if (!routine) return null;
   const exercises = await db.getAllAsync<RoutineExercise>(
     `SELECT id, exercise_id AS exerciseId, position, sets, rep_min AS repMin, rep_max AS repMax, rest_seconds AS restSeconds,
-            increment_kg AS incrementKg, progression, warmup
+            increment_kg AS incrementKg, progression, warmup, cardio_min AS cardioMin
      FROM routine_exercises WHERE routine_id = ? AND deleted_at IS NULL ORDER BY position`,
     id,
   );
@@ -151,7 +153,7 @@ export async function deleteRoutine(db: SQLiteDatabase, id: string) {
 export async function addRoutineExercises(
   db: SQLiteDatabase,
   routineId: string,
-  items: { id: string; sets?: number; min?: number; max?: number }[],
+  items: { id: string; sets?: number; min?: number; max?: number; cardioMin?: number | null }[],
 ) {
   const pos = await db.getFirstAsync<{ p: number }>(
     'SELECT COALESCE(MAX(position), -1) + 1 AS p FROM routine_exercises WHERE routine_id = ? AND deleted_at IS NULL',
@@ -162,11 +164,13 @@ export async function addRoutineExercises(
     const id = uuid();
     const t = now();
     // Rango por defecto según el ejercicio: compuestos 6–10, aislamiento 10–15.
-    const range = defaultRange(getExercise(it.id)?.kind ?? 'comp') ?? { min: 8, max: 12 };
+    const kind = getExercise(it.id)?.kind ?? 'comp';
+    const range = defaultRange(kind) ?? { min: 8, max: 12 };
+    const cardio = kind === 'cardio';
     await db.runAsync(
-      `INSERT INTO routine_exercises (id, routine_id, exercise_id, position, sets, rep_min, rep_max, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id, routineId, it.id, p++, it.sets ?? 3, it.min ?? range.min, it.max ?? range.max, t, t,
+      `INSERT INTO routine_exercises (id, routine_id, exercise_id, position, sets, rep_min, rep_max, cardio_min, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, routineId, it.id, p++, cardio ? 1 : (it.sets ?? 3), it.min ?? range.min, it.max ?? range.max, cardio ? (it.cardioMin ?? 20) : null, t, t,
     );
     await track(db, 'routine_exercises', id, 'insert');
   }
@@ -185,6 +189,12 @@ export async function setRoutineExerciseProgression(
 
 export async function setRoutineExerciseRest(db: SQLiteDatabase, id: string, seconds: number | null) {
   await db.runAsync('UPDATE routine_exercises SET rest_seconds = ?, updated_at = ? WHERE id = ?', seconds, now(), id);
+  await track(db, 'routine_exercises', id, 'update');
+}
+
+/** Minutos meta de un cardio en la rutina (null = sin meta). */
+export async function setRoutineExerciseCardio(db: SQLiteDatabase, id: string, minutes: number | null) {
+  await db.runAsync('UPDATE routine_exercises SET cardio_min = ?, updated_at = ? WHERE id = ?', minutes, now(), id);
   await track(db, 'routine_exercises', id, 'update');
 }
 
@@ -251,6 +261,8 @@ export type SetRow = {
   weightKg: number | null;
   reps: number | null;
   rir: number | null;
+  /** Segundos de cardio. null en las series de pesas. */
+  durationS: number | null;
   done: boolean;
 };
 
@@ -265,6 +277,7 @@ export type WorkoutExerciseRow = {
   incrementKg: number | null;
   progression: Progression;
   warmup: WarmupMode | null;
+  cardioMin: number | null;
   sets: SetRow[];
   previous: PrevSet[];
 };
@@ -289,7 +302,7 @@ export async function lastSessionSets(db: SQLiteDatabase, exerciseId: string, ex
   );
   if (!we) return [];
   return db.getAllAsync<PrevSet>(
-    `SELECT type, weight_kg AS weightKg, reps FROM sets
+    `SELECT type, weight_kg AS weightKg, reps, duration_s AS durationS FROM sets
      WHERE workout_exercise_id = ? AND deleted_at IS NULL AND done = 1 ORDER BY position`,
     we.id,
   );
@@ -315,21 +328,28 @@ async function insertWorkoutExercise(
     incrementKg?: number | null;
     progression?: Progression;
     warmup?: WarmupMode | null;
+    cardioMin?: number | null;
   },
-) {
+): Promise<string> {
   const id = uuid();
   const t = now();
   await db.runAsync(
-    `INSERT INTO workout_exercises (id, workout_id, exercise_id, position, rep_min, rep_max, rest_seconds, increment_kg, progression, warmup, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id, workoutId, exerciseId, position, plan.repMin, plan.repMax, plan.restSeconds, plan.incrementKg ?? null, plan.progression ?? 'double', plan.warmup ?? null, t, t,
+    `INSERT INTO workout_exercises (id, workout_id, exercise_id, position, rep_min, rep_max, rest_seconds, increment_kg, progression, warmup, cardio_min, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id, workoutId, exerciseId, position, plan.repMin, plan.repMax, plan.restSeconds, plan.incrementKg ?? null, plan.progression ?? 'double', plan.warmup ?? null, plan.cardioMin ?? null, t, t,
   );
   await track(db, 'workout_exercises', id, 'insert');
+  // Cardio: una sola serie vacía, que llena el cronómetro.
+  if (getExercise(exerciseId)?.kind === 'cardio') {
+    await insertSet(db, id, 0, 'normal', null, null);
+    return id;
+  }
   const prev = await lastSessionSets(db, exerciseId, workoutId);
   const drafts = buildSets(prev, plan.sets);
   for (let i = 0; i < drafts.length; i++) {
     await insertSet(db, id, i, drafts[i].type, drafts[i].weightKg, drafts[i].reps);
   }
+  return id;
 }
 
 async function insertSet(db: SQLiteDatabase, weId: string, position: number, type: SetType, weightKg: number | null, reps: number | null, id = uuid()) {
@@ -365,13 +385,35 @@ export async function startWorkout(db: SQLiteDatabase, routineId: string | null)
         incrementKg: re.incrementKg,
         progression: re.progression,
         warmup: re.warmup,
+        cardioMin: re.cardioMin,
       });
     }
   });
   return id;
 }
 
-export async function addWorkoutExercises(db: SQLiteDatabase, workoutId: string, exerciseIds: string[]) {
+/** Sesión de solo cardio desde el inicio. Si ya hay un entreno en curso, se agrega ahí. */
+export async function startCardio(db: SQLiteDatabase, exerciseId: string): Promise<void> {
+  const active = await getActiveWorkout(db);
+  let id = active?.id;
+  if (!id) {
+    id = uuid();
+    const t = now();
+    await db.runAsync('INSERT INTO workouts (id, routine_id, name, started_at, created_at, updated_at) VALUES (?, NULL, ?, ?, ?, ?)', id, 'Cardio', t, t, t);
+    await track(db, 'workouts', id, 'insert');
+  }
+  await addWorkoutExercises(db, id, [exerciseId]);
+}
+
+/** Minutos meta de un cardio, solo para hoy. */
+export async function setWorkoutExerciseCardio(db: SQLiteDatabase, weId: string, minutes: number | null) {
+  await db.runAsync('UPDATE workout_exercises SET cardio_min = ?, updated_at = ? WHERE id = ?', minutes, now(), weId);
+  await track(db, 'workout_exercises', weId, 'update');
+}
+
+/** Agrega ejercicios al entreno y devuelve los ids nuevos, en orden. */
+export async function addWorkoutExercises(db: SQLiteDatabase, workoutId: string, exerciseIds: string[]): Promise<string[]> {
+  const ids: string[] = [];
   const pos = await db.getFirstAsync<{ p: number }>(
     'SELECT COALESCE(MAX(position), -1) + 1 AS p FROM workout_exercises WHERE workout_id = ? AND deleted_at IS NULL',
     workoutId,
@@ -381,9 +423,10 @@ export async function addWorkoutExercises(db: SQLiteDatabase, workoutId: string,
     for (const exId of exerciseIds) {
       // Ejercicio suelto: también recibe rango de reps, así la app puede sugerir la próxima vez.
       const range = defaultRange(getExercise(exId)?.kind ?? 'comp');
-      await insertWorkoutExercise(db, workoutId, exId, p++, { sets: 3, repMin: range?.min ?? null, repMax: range?.max ?? null, restSeconds: null });
+      ids.push(await insertWorkoutExercise(db, workoutId, exId, p++, { sets: 3, repMin: range?.min ?? null, repMax: range?.max ?? null, restSeconds: null }));
     }
   });
+  return ids;
 }
 
 export async function getWorkout(db: SQLiteDatabase, workoutId: string): Promise<{ workout: WorkoutRow; exercises: WorkoutExerciseRow[] } | null> {
@@ -395,12 +438,12 @@ export async function getWorkout(db: SQLiteDatabase, workoutId: string): Promise
   if (!workout) return null;
   const wes = await db.getAllAsync<Omit<WorkoutExerciseRow, 'sets' | 'previous'>>(
     `SELECT id, exercise_id AS exerciseId, position, rep_min AS repMin, rep_max AS repMax,
-            rest_seconds AS restSeconds, superset_group AS supersetGroup, increment_kg AS incrementKg, progression, warmup
+            rest_seconds AS restSeconds, superset_group AS supersetGroup, increment_kg AS incrementKg, progression, warmup, cardio_min AS cardioMin
      FROM workout_exercises WHERE workout_id = ? AND deleted_at IS NULL ORDER BY position`,
     workoutId,
   );
   const sets = await db.getAllAsync<Omit<SetRow, 'done'> & { weId: string; done: number }>(
-    `SELECT s.id, s.workout_exercise_id AS weId, s.position, s.type, s.weight_kg AS weightKg, s.reps, s.rir, s.done
+    `SELECT s.id, s.workout_exercise_id AS weId, s.position, s.type, s.weight_kg AS weightKg, s.reps, s.rir, s.duration_s AS durationS, s.done
      FROM sets s JOIN workout_exercises we ON we.id = s.workout_exercise_id
      WHERE we.workout_id = ? AND s.deleted_at IS NULL ORDER BY s.position`,
     workoutId,
@@ -423,6 +466,7 @@ export async function updateSet(db: SQLiteDatabase, setId: string, patch: Partia
   if ('weightKg' in patch) (fields.push('weight_kg = ?'), values.push(patch.weightKg ?? null));
   if ('reps' in patch) (fields.push('reps = ?'), values.push(patch.reps ?? null));
   if ('rir' in patch) (fields.push('rir = ?'), values.push(patch.rir ?? null));
+  if ('durationS' in patch) (fields.push('duration_s = ?'), values.push(patch.durationS ?? null));
   if ('done' in patch) {
     fields.push('done = ?', 'done_at = ?');
     values.push(patch.done ? 1 : 0, patch.done ? now() : null);
@@ -525,6 +569,13 @@ export async function toggleSupersetWithNext(db: SQLiteDatabase, workoutId: stri
 export async function finishWorkout(db: SQLiteDatabase, workoutId: string) {
   const t = now();
   await db.withTransactionAsync(async () => {
+    // Cardio con tiempo pero sin tocar "Terminar": el tiempo ya se hizo, así que cuenta.
+    const timed = await db.getAllAsync<{ id: string }>(
+      `SELECT s.id FROM sets s JOIN workout_exercises we ON we.id = s.workout_exercise_id AND we.deleted_at IS NULL
+       WHERE we.workout_id = ? AND s.done = 0 AND s.duration_s > 0 AND s.deleted_at IS NULL`,
+      workoutId,
+    );
+    for (const s of timed) await updateSet(db, s.id, { done: true });
     const pending = await db.getAllAsync<{ id: string }>(
       `SELECT s.id FROM sets s JOIN workout_exercises we ON we.id = s.workout_exercise_id
        WHERE we.workout_id = ? AND s.done = 0 AND s.deleted_at IS NULL`,
@@ -556,12 +607,14 @@ export type HistoryItem = {
   sets: number;
   volumeKg: number;
   exercises: number;
+  cardioS: number;
 };
 
 export async function listHistory(db: SQLiteDatabase, limit = 100): Promise<HistoryItem[]> {
   return db.getAllAsync<HistoryItem>(
     `SELECT w.id, w.name, w.started_at AS startedAt, w.finished_at AS finishedAt,
-       COUNT(CASE WHEN s.type != 'warmup' THEN s.id END) AS sets,
+       COUNT(CASE WHEN s.type != 'warmup' AND s.duration_s IS NULL THEN s.id END) AS sets,
+       COALESCE(SUM(s.duration_s), 0) AS cardioS,
        COALESCE(SUM(CASE WHEN s.type != 'warmup' THEN COALESCE(s.weight_kg, 0) * COALESCE(s.reps, 0) END), 0) AS volumeKg,
        COUNT(DISTINCT we.id) AS exercises
      FROM workouts w

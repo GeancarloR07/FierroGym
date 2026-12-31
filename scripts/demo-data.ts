@@ -1,0 +1,65 @@
+// Gimnasio de prueba para el Supabase falso: un equipo completo con historial, para probar cada rol
+// sin tener que registrar tres personas a mano. Solo existe en la memoria de scripts/fake-supabase.ts.
+import { randomUUID } from 'node:crypto';
+
+import type { TestServer } from './pg-server';
+
+export const DEMO_PASSWORD = 'prueba1234';
+export const DEMO_USERS = {
+  dueno: { email: 'dueno@prueba.co', name: 'Ana Dueña' },
+  entrenador: { email: 'entrenador@prueba.co', name: 'Tomás Coach' },
+  miembro: { email: 'miembro@prueba.co', name: 'Leo Miembro' },
+  nuevo: { email: 'nuevo@prueba.co', name: 'Sara Nueva' },
+} as const;
+
+const DAY = 86400000;
+const iso = (t: number) => new Date(t).toISOString();
+
+export async function seedDemo(pg: TestServer, ids: Record<keyof typeof DEMO_USERS, string>) {
+  const settings = { onboarded: '1', unit: 'kg', weekly_goal: '3', experience: 'intermedio' };
+  const ready = (uid: string, tables: Record<string, unknown[]> = {}) =>
+    pg.rpc(uid, 'sync_push', { p_changes: { tables, settings, settings_updated_at: iso(Date.now()) } });
+
+  const gym = await pg.rpc<{ member_code: string; trainer_code: string }>(ids.dueno, 'create_gym', { p_name: 'Gym Prueba' });
+  await pg.rpc(ids.entrenador, 'join_gym', { p_code: gym.trainer_code });
+  await pg.rpc(ids.miembro, 'join_gym', { p_code: gym.member_code });
+  await pg.rpc(ids.nuevo, 'join_gym', { p_code: gym.member_code });
+  for (const id of [ids.dueno, ids.entrenador, ids.nuevo]) await ready(id);
+
+  // Leo: 6 semanas entrenando tres veces por semana, con cardio al final y una medida por semana.
+  const t: Record<string, Record<string, unknown>[]> = { workouts: [], workout_exercises: [], sets: [], body_measurements: [] };
+  const now = Date.now();
+  for (let week = 5; week >= 0; week--) {
+    for (const day of [6, 4, 1]) {
+      const at = now - (week * 7 + day) * DAY;
+      const stamp = { created_at: iso(at), updated_at: iso(at), deleted_at: null };
+      const w = randomUUID();
+      t.workouts.push({ id: w, routine_id: null, name: 'Fuerza', started_at: iso(at), finished_at: iso(at + 50 * 60000), notes: null, ...stamp });
+      [['0025', 60, 1.25], ['0043', 80, 2.5], ['3666', 0, 0]].forEach(([ex, kg, step], position) => {
+        const we = randomUUID();
+        const cardio = ex === '3666';
+        t.workout_exercises.push({ id: we, workout_id: w, exercise_id: ex, position, rep_min: cardio ? null : 6, rep_max: cardio ? null : 10, rest_seconds: null, superset_group: null, increment_kg: null, progression: 'double', warmup: null, cardio_min: cardio ? 20 : null, ...stamp });
+        for (let k = 0; k < (cardio ? 1 : 3); k++) {
+          t.sets.push({
+            id: randomUUID(), workout_exercise_id: we, position: k, type: 'normal', done: 1, done_at: iso(at), rir: null, ...stamp,
+            weight_kg: cardio ? null : Number(kg) + (5 - week) * Number(step), reps: cardio ? null : 8, duration_s: cardio ? (12 + (5 - week) * 2) * 60 : null,
+          });
+        }
+      });
+    }
+    const at = now - week * 7 * DAY;
+    t.body_measurements.push({ id: randomUUID(), measured_at: iso(at), weight_kg: 82 - (5 - week) * 0.4, created_at: iso(at), updated_at: iso(at), deleted_at: null });
+  }
+  await ready(ids.miembro, t);
+  await pg.rpc(ids.entrenador, 'trainer_save_routine', {
+    p_member: ids.miembro,
+    p_routine: {
+      name: 'Pierna y cardio', note: 'Baja lento en la sentadilla',
+      exercises: [
+        { exercise_id: '0043', sets: 4, rep_min: 6, rep_max: 8, rest_seconds: 150 },
+        { exercise_id: '3666', sets: 1, rep_min: 8, rep_max: 12, cardio_min: 20 },
+      ],
+    },
+  });
+  return gym;
+}

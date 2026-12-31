@@ -86,6 +86,7 @@ export function ExerciseView(props: {
             weightKg: w.kg,
             reps: w.reps,
             rir: null,
+            durationS: null,
             done: false,
           }))
         : [],

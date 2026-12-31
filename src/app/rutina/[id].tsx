@@ -4,16 +4,19 @@ import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { CardioPicker } from '@/components/cardio-picker';
 import { RoutineExerciseCard, RoutineList } from '@/components/routine-exercise-card';
 import { Button, Card, IconButton, Txt } from '@/components/ui';
 import { getExercise, prefetchGifs } from '@/data/exercises';
 import {
+  addRoutineExercises,
   deleteRoutine,
   getActiveWorkout,
   getRoutine,
   moveRoutineExercise,
   removeRoutineExercise,
   renameRoutine,
+  setRoutineExerciseCardio,
   setRoutineExerciseProgression,
   setRoutineExerciseRest,
   startWorkout,
@@ -36,6 +39,7 @@ export default function RutinaEditor() {
   }, [db, id]);
   const [name, setName] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  const [addingCardio, setAddingCardio] = useState(false);
 
   const exKey = data?.routine?.exercises.map((e) => e.exerciseId).join(',');
   useEffect(() => {
@@ -102,7 +106,7 @@ export default function RutinaEditor() {
           />
           <Txt variant="caption">
             {routine?.exercises.length
-              ? `${routine.exercises.length} ${routine.exercises.length === 1 ? 'ejercicio' : 'ejercicios'} · unos ${formatDuration(estimateMinutes(routine.exercises.map((re) => ({ sets: re.sets, restSeconds: restOf(re) }))))}`
+              ? `${routine.exercises.length} ${routine.exercises.length === 1 ? 'ejercicio' : 'ejercicios'} · unos ${formatDuration(estimateMinutes(routine.exercises.map((re) => ({ sets: re.sets, restSeconds: restOf(re), cardio: getExercise(re.exerciseId)?.kind === 'cardio', cardioMin: re.cardioMin }))))}`
               : 'Agrega los ejercicios que quieras hacer.'}
           </Txt>
         </View>
@@ -140,6 +144,7 @@ export default function RutinaEditor() {
               if (patch.sets != null || patch.repMin != null || patch.repMax != null) {
                 await updateRoutineExercise(db, re.id, { sets: patch.sets, repMin: patch.repMin, repMax: patch.repMax });
               }
+              if ('cardioMin' in patch) await setRoutineExerciseCardio(db, re.id, patch.cardioMin ?? null);
               if ('restSeconds' in patch) await setRoutineExerciseRest(db, re.id, patch.restSeconds ?? null);
               if ('incrementKg' in patch || patch.progression) {
                 await setRoutineExerciseProgression(db, re.id, { incrementKg: patch.incrementKg, progression: patch.progression });
@@ -161,8 +166,22 @@ export default function RutinaEditor() {
               router.push({ pathname: '/ejercicios', params: { routineId: id } });
             }}
           />
+          <Button title="Agregar cardio" icon="timer" onPress={() => setAddingCardio(true)} />
         </View>
       </ScrollView>
+      <CardioPicker
+        visible={addingCardio}
+        onClose={() => setAddingCardio(false)}
+        onPick={async (exerciseId) => {
+          await saveName();
+          await addRoutineExercises(db, id, [{ id: exerciseId }]);
+          reload();
+        }}
+        onOther={async () => {
+          await saveName();
+          router.push({ pathname: '/ejercicios', params: { routineId: id, part: 'Cardio' } });
+        }}
+      />
       <View style={[styles.footer, { paddingBottom: insets.bottom + spacing[2] }]}>
         <View style={column}>
           {active ? (

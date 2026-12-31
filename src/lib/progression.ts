@@ -148,8 +148,8 @@ export function routineLine(item: { sets: number; repMin: number; repMax: number
   return `${item.sets} ${item.sets === 1 ? 'serie' : 'series'} de ${reps} · descanso ${formatClock(restSeconds)}`;
 }
 
-/** Duración estimada de una rutina: cada serie ~40 s de trabajo + su descanso. */
-export function estimateMinutes(items: { sets: number; restSeconds: number }[]): number {
-  const seconds = items.reduce((t, it) => t + it.sets * (40 + it.restSeconds), 0);
+/** Duración estimada de una rutina: cada serie ~40 s de trabajo + su descanso; el cardio, sus minutos (20 si no tiene meta). */
+export function estimateMinutes(items: { sets: number; restSeconds: number; cardio?: boolean; cardioMin?: number | null }[]): number {
+  const seconds = items.reduce((t, it) => t + (it.cardio ? (it.cardioMin ?? 20) * 60 : it.sets * (40 + it.restSeconds)), 0);
   return Math.round(seconds / 60 / 5) * 5;
 }

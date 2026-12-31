@@ -17,7 +17,7 @@ export const SET_TYPE_HELP: Record<SetType, string> = {
   failure: 'Hiciste todas las que pudiste: no salía ni una más.',
 };
 
-export type PrevSet = { type: SetType; weightKg: number | null; reps: number | null };
+export type PrevSet = { type: SetType; weightKg: number | null; reps: number | null; durationS?: number | null };
 export type DraftSet = { type: SetType; weightKg: number | null; reps: number | null };
 
 /**

@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { getExercise } from '@/data/exercises';
 import { useCatalogVersion } from '@/gym/version';
+import { cardioLine, DEFAULT_CARDIO_MIN, MAX_CARDIO_MIN } from '@/lib/cardio';
 import { defaultIncrementKg, INCREMENT_OPTIONS, routineLine, type Progression } from '@/lib/progression';
 import { formatClock, recommendedRest, type Experience } from '@/lib/rest';
 import { formatNumber, fromKg, toKg, type Unit } from '@/lib/units';
@@ -20,9 +21,11 @@ export type RoutineItem = {
   incrementKg: number | null;
   progression: Progression;
   warmup: WarmupMode | null;
+  /** Minutos meta si es cardio. null = sin meta. */
+  cardioMin: number | null;
 };
 
-export type RoutineItemPatch = Partial<Pick<RoutineItem, 'sets' | 'repMin' | 'repMax' | 'restSeconds' | 'incrementKg' | 'progression' | 'warmup'>>;
+export type RoutineItemPatch = Partial<Pick<RoutineItem, 'sets' | 'repMin' | 'repMax' | 'restSeconds' | 'incrementKg' | 'progression' | 'warmup' | 'cardioMin'>>;
 
 // null = lo que el miembro tenga en sus ajustes.
 const WARMUP_CHOICES: { mode: WarmupMode | null; label: string; detail: string }[] = [
@@ -83,22 +86,39 @@ export function RoutineExerciseCard({
   const incShown = fromKg(item.incrementKg ?? defaultIncrementKg(unit), unit);
   const nearest = options.reduce((best, o) => (Math.abs(o - incShown) < Math.abs(best - incShown) ? o : best), options[0]);
   const auto = item.progression !== 'none';
+  const cardio = ex?.kind === 'cardio';
+  const line = cardio ? cardioLine(item.cardioMin) : routineLine(item, rest);
   const warmup = WARMUP_CHOICES.find((c) => c.mode === item.warmup) ?? WARMUP_CHOICES[0];
 
   return (
     <View>
       {index > 0 ? <Divider /> : null}
-      <Row onPress={readOnly ? undefined : onToggle} accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={`${name}. ${routineLine(item, rest)}`}>
+      <Row onPress={readOnly ? undefined : onToggle} accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={`${name}. ${line}`}>
         <ExerciseThumb id={item.exerciseId} size={48} />
         <View style={{ flex: 1 }}>
           <Txt variant="bodyStrong" numberOfLines={2}>{name}</Txt>
-          <Txt variant="caption">{routineLine(item, rest)}</Txt>
+          <Txt variant="caption">{line}</Txt>
         </View>
         {readOnly ? null : <Icon name={open ? 'up' : 'down'} color={colors.inkMuted} />}
       </Row>
 
       {open && !readOnly ? (
         <View style={styles.body}>
+          {cardio ? (
+            <>
+              {/* Cardio: solo los minutos. */}
+              {item.cardioMin != null ? (
+                <Line title="Minutos">
+                  <MiniStepper hideLabel label="Minutos" value={item.cardioMin} min={5} max={MAX_CARDIO_MIN} step={5} onChange={(n) => onChange({ cardioMin: n })} />
+                </Line>
+              ) : null}
+              <View style={styles.chips}>
+                <Chip label="Con meta de tiempo" selected={item.cardioMin != null} onPress={() => onChange({ cardioMin: item.cardioMin ?? DEFAULT_CARDIO_MIN })} />
+                <Chip label="Sin meta" selected={item.cardioMin == null} onPress={() => onChange({ cardioMin: null })} />
+              </View>
+            </>
+          ) : (
+          <>
           <Line title="Series">
             <MiniStepper hideLabel label="Series" value={item.sets} max={10} onChange={(n) => onChange({ sets: n })} />
           </Line>
@@ -112,9 +132,13 @@ export function RoutineExerciseCard({
           <Line title="Descanso" detail={item.restSeconds == null ? 'El que sugiere la app' : undefined}>
             <MiniStepper hideLabel label="Descanso" value={rest} min={15} max={600} step={15} format={formatClock} muted={item.restSeconds == null} onChange={(n) => onChange({ restSeconds: n })} />
           </Line>
+          </>
+          )}
 
           {more ? (
             <View style={{ gap: spacing[4] }}>
+              {cardio ? null : (
+              <>
               {item.restSeconds != null ? (
                 <Button title="Usar el descanso sugerido" onPress={() => onChange({ restSeconds: null })} style={styles.soft} />
               ) : null}
@@ -146,6 +170,8 @@ export function RoutineExerciseCard({
                   <Txt variant="caption">{warmup.detail}</Txt>
                 </View>
               ) : null}
+              </>
+              )}
               {extra}
               {count > 1 ? (
                 <View style={{ flexDirection: 'row', gap: spacing[2] }}>
