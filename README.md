@@ -27,7 +27,7 @@ Todo se guarda en el teléfono. Los GIF de los ejercicios se descargan la primer
   - Cada serie llega llena con lo de la vez pasada. Al completar una serie, las que siguen heredan su peso y reps, así que la siguiente es **un solo toque**.
   - Botones +/− grandes; si tocas el número, lo escribes directo. En ejercicios con barra, el primer "+" arranca en el peso de la barra.
   - Columna "Anterior" con lo que hiciste la vez pasada.
-  - Tipos de serie (tocas el número de la serie): normal, drop (D), al fallo (F) y aproximación (A). El RIR es opcional y se activa en Ajustes.
+  - Tipos de serie (en ⋯): normal, descendente, al fallo y aproximación (A). Anotar cuántas repeticiones te quedaban es opcional y se activa en Perfil → Mi entreno.
   - Superseries: en el menú ⋯, la opción "Superserie con el siguiente". Dentro de la superserie no hay descanso hasta terminar la ronda.
   - Notas por ejercicio, como "asiento en la posición 4".
   - La pantalla no se apaga mientras entrenas.
@@ -65,12 +65,12 @@ Todo se guarda en el teléfono. Los GIF de los ejercicios se descargan la primer
   - El buscador de ejercicios es mucho más rápido.
   - Todo lo que tocas responde al instante.
   - El descanso se configura por ejercicio en la rutina.
-  - Al terminar el descanso suena una campanita y vibra el celular. Con la app en segundo plano llega como notificación. Se puede desactivar en Ajustes.
+  - Al terminar el descanso suena una campanita y vibra el celular. Con la app en segundo plano llega como notificación. Se puede desactivar en Perfil → Descanso y avisos.
 - **Las 15 leyes de UX:** ver `docs/leyes-ux.md`.
 
 ## Lo nuevo en la fase 4: nube y modo entrenador
 
-**Cuenta y nube (Ajustes → Cuenta y nube).** Con una cuenta (correo y contraseña), todo queda guardado en Supabase: entrenos, rutinas, medidas, fotos, logros y ajustes. La app sigue funcionando igual sin señal. Sincroniza sola:
+**Cuenta y nube (Perfil → Mis datos).** Con una cuenta (correo y contraseña), todo queda guardado en Supabase: entrenos, rutinas, medidas, fotos, logros y ajustes. La app sigue funcionando igual sin señal. Sincroniza sola:
 - apenas el celular se conecta a wifi o datos,
 - al abrir la app,
 - 5 segundos después de cada cambio (agrupa las series),
@@ -78,11 +78,11 @@ Todo se guarda en el teléfono. Los GIF de los ejercicios se descargan la primer
 
 Si pierdes o cambias el celular: instalas Fierro, tocas **Ya tengo cuenta** en la bienvenida e inicias sesión. Vuelve todo. Si los dos celulares cambian lo mismo, gana el cambio más reciente. Al cerrar sesión el celular queda limpio; los datos siguen en la nube.
 
-**Empezar de cero (Ajustes → Este celular → Borrar todo y empezar de cero).** Con sesión, cierra la sesión y deja el celular como recién instalado (todo sigue en tu cuenta). Sin sesión, borra todo lo del celular. Sirve para probar con varias cuentas en el mismo celular.
+**Empezar de cero (Perfil → Mis datos → Limpiar este celular).** Con sesión, cierra la sesión y deja el celular como recién instalado (todo sigue en tu cuenta). Sin sesión, borra todo lo del celular. Sirve para probar con varias cuentas en el mismo celular.
 
 **Probar en el navegador del computador:** `npx expo start --web`. Usa la misma nube, así que puedes tener la cuenta del entrenador en el computador y la del miembro en el celular al mismo tiempo.
 
-**Gimnasio y roles.** El dueño crea el gimnasio y recibe dos códigos: uno para miembros (6 letras) y otro para entrenadores (8 letras, solo para su equipo). Cada persona escribe el código en Ajustes → Cuenta → Gimnasio.
+**Gimnasio y roles.** El dueño crea el gimnasio y recibe dos códigos: uno para miembros (6 letras) y otro para entrenadores (8 letras, solo para su equipo). Cada persona escribe el código al registrarse, o después en Perfil → Mi gimnasio.
 
 **Modo entrenador (pestaña Equipo, solo entrenadores y dueño).**
 - Lista de miembros ordenada por quién necesita atención: inactivo hace 7 días o más, estancado, sin rutina asignada. También muestra quién va bien (récords, meta cumplida).
@@ -96,7 +96,7 @@ Si pierdes o cambias el celular: instalas Fierro, tocas **Ya tengo cuenta** en l
 - Ejercicios con peso corporal: primero reps y, al tope, te sugiere agregar lastre.
 - Ejercicios sueltos traen rango por defecto: compuestos 6–10, aislamiento 10–15.
 
-Historial se movió a Progreso → Historial de entrenos para dejarle espacio a la pestaña Equipo.
+Historial se movió a Progreso → Entrenos anteriores para dejarle espacio a la pestaña Equipo.
 
 ### Supabase
 
@@ -172,12 +172,12 @@ Los videos cargan rápido: se bajan una sola vez y quedan en el celular (sin se�
   - Ya están el ícono de la app (también el adaptable de Android), la pantalla de carga y el favicon.
   - En código está en `components/logo.tsx`; los archivos, en `assets/logo/`.
 - **Meta semanal y racha:**
-  - Eliges cuántos días a la semana quieres entrenar (de 2 a 6), al abrir la app por primera vez o en Ajustes.
+  - Eliges cuántos días a la semana quieres entrenar (de 2 a 6), al abrir la app por primera vez o en Perfil → Mi entreno.
   - En el inicio ves cómo vas ("1 de 3"), los días que entrenaste y tu racha.
   - La racha cuenta semanas seguidas cumpliendo la meta, así que los días de descanso no la rompen. La semana en curso no la corta mientras no se acabe.
 - **Logros:** hay 20, por número de entrenos, récords, racha, toneladas, entrenar en la madrugada o en la noche, y medidas y fotos. Al desbloquear uno sale en dorado en el resumen del entreno. En Progreso → Logros ves los que tienes y cuánto te falta para los demás, empezando por los más cercanos.
 - **Tu mes (para historias de Instagram):** una imagen vertical con tus entrenos del mes, el calendario, horas, toneladas, series, récords, el músculo que más trabajaste, tu mejor récord y tu racha, con el logo de Fierro. Se comparte con un toque desde Progreso → Tu mes.
-- **Respaldo:** en Ajustes → Exportar se guardan tus entrenos, rutinas, medidas y logros en un archivo para Drive, WhatsApp o tu correo. Importar lo restaura en otro celular. Las fotos no se incluyen.
+- **Respaldo:** en Perfil → Mis datos → Guardar copia se guardan tus entrenos, rutinas, medidas y logros en un archivo para Drive, WhatsApp o tu correo. Importar lo restaura en otro celular. Las fotos no se incluyen.
 - **Peso corporal siempre en kilos**, aunque registres las pesas en libras.
 
 ## Estructura
@@ -185,7 +185,7 @@ Los videos cargan rápido: se bajan una sola vez y quedan en el celular (sin se�
 ```
 src/
   app/            pantallas (Expo Router)
-    (tabs)/       Entrenar, Rutinas, Equipo (entrenadores), Progreso, Ajustes
+    (tabs)/       Entrenar, Equipo (entrenadores), Progreso, Perfil
     historial     historial de entrenos
     cuenta        crear cuenta, iniciar sesión, estado de la nube
     mi-gym        unirse o crear gimnasio, códigos

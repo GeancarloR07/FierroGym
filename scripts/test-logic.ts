@@ -2,9 +2,11 @@
 import assert from 'node:assert/strict';
 
 import { DEFAULT_GYM, solvePlates, type GymConfig } from '../src/lib/plates';
-import { buildSets, previousFor, volumeKg, type PrevSet } from '../src/lib/prefill';
+import { buildSets, previousFor, volumeKg, type PrevSet, type SetType } from '../src/lib/prefill';
 import { formatClock, formatDuration, recommendedRest, resolveRest } from '../src/lib/rest';
+import { canContinue, currentRole, roleStep } from '../src/lib/role';
 import { formatNumber, fromKg, parseNumber, toKg } from '../src/lib/units';
+import { afterSet, firstPending, progressOf, upcoming, type FlowExercise, type FlowSet } from '../src/lib/workout-flow';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -118,7 +120,7 @@ test('Coma decimal y conversión', () => {
 });
 
 // ── Progresión (fase 2) ──
-import { bestOf, defaultRange, doubleProgression, e1rm, estimateMinutes, movingAverage, recordsOf, stagnation, startOfWeek } from '../src/lib/progression';
+import { bestOf, defaultRange, doubleProgression, e1rm, estimateMinutes, gainOf, movingAverage, recordsOf, routineLine, stagnation, startOfWeek } from '../src/lib/progression';
 test('1RM estimado (Epley)', () => {
   assert.equal(e1rm(100, 1), 100);
   assert.ok(Math.abs(e1rm(100, 10) - 133.33) < 0.01);
@@ -332,6 +334,82 @@ test('Resumen de la fila plegada', () => {
   assert.equal(warmupSummary(s, 'kg'), '2 · 50 → 75 kg');
   assert.equal(warmupSummary([{ ...s[0], done: true }, s[1]], 'kg'), '1 de 2 · 50 → 75 kg');
   assert.equal(warmupSummary([{ weightKg: null, done: false }], 'kg'), '1');
+});
+
+// ── Entreno: un ejercicio a la vez ──
+const fs = (id: string, type: SetType = 'normal', done = false): FlowSet => ({ id, type, done });
+const fe = (id: string, sets: FlowSet[], supersetGroup: string | null = null): FlowExercise => ({ id, sets, supersetGroup });
+test('Entreno: al completar sigue la próxima serie y, al acabar, el próximo ejercicio', () => {
+  const day = [fe('A', [fs('a1'), fs('a2')]), fe('B', [fs('b1')])];
+  assert.deepEqual(afterSet(day, 'A', 'a1'), { focus: { weId: 'A', setId: 'a2' }, rest: 'normal' });
+  day[0].sets[0].done = true;
+  assert.deepEqual(afterSet(day, 'A', 'a2').focus, { weId: 'B', setId: 'b1' });
+  day[0].sets[1].done = true;
+  assert.equal(afterSet(day, 'B', 'b1').focus, null, 'ya no queda nada');
+});
+test('Entreno: lo que se saltó vuelve al final', () => {
+  const day = [fe('A', [fs('a1')]), fe('B', [fs('b1')]), fe('C', [fs('c1', 'normal', true)])];
+  assert.deepEqual(afterSet(day, 'B', 'b1').focus, { weId: 'A', setId: 'a1' });
+  assert.equal(upcoming(day, 'A'), 'B');
+  assert.equal(upcoming([day[2]], 'C'), null);
+});
+test('Entreno: las aproximaciones descansan poco y no se imponen', () => {
+  const day = [fe('A', [fs('w1', 'warmup'), fs('w2', 'warmup'), fs('a1')])];
+  assert.deepEqual(firstPending(day), { weId: 'A', setId: 'a1' });
+  assert.deepEqual(afterSet(day, 'A', 'w1'), { focus: { weId: 'A', setId: 'w2' }, rest: 'warmup' });
+  day[0].sets[0].done = true;
+  assert.deepEqual(afterSet(day, 'A', 'w2').focus, { weId: 'A', setId: 'a1' });
+  assert.deepEqual(progressOf(day[0]), { done: 0, total: 1, complete: false });
+});
+test('Entreno: la superserie va y vuelve, y solo descansa al cerrar la vuelta', () => {
+  const day = [fe('A', [fs('a1'), fs('a2')], 'g'), fe('B', [fs('b1'), fs('b2')], 'g'), fe('C', [fs('c1')])];
+  const go = (we: string, set: string) => {
+    const r = afterSet(day, we, set);
+    day.find((e) => e.id === we)!.sets.find((s) => s.id === set)!.done = true;
+    return `${r.focus?.setId} ${r.rest}`;
+  };
+  assert.equal(go('A', 'a1'), 'b1 none');
+  assert.equal(go('B', 'b1'), 'a2 normal');
+  assert.equal(go('A', 'a2'), 'b2 none');
+  assert.equal(go('B', 'b2'), 'c1 normal');
+});
+test('Entreno: superserie con distinta cantidad de series', () => {
+  const day = [fe('A', [fs('a1', 'normal', true), fs('a2')], 'g'), fe('B', [fs('b1', 'normal', true)], 'g')];
+  assert.deepEqual(afterSet(day, 'A', 'a2'), { focus: null, rest: 'normal' });
+});
+
+test('Progreso: cuánto subió y en cuántas semanas', () => {
+  assert.equal(gainOf([{ date: '2026-12-01T10:00:00Z', kg: 100 }]), null);
+  assert.deepEqual(gainOf([{ date: '2026-11-01T10:00:00Z', kg: 100 }, { date: '2026-12-13T10:00:00Z', kg: 112.5 }]), { deltaKg: 12.5, weeks: 6 });
+  assert.equal(gainOf([{ date: '2026-12-01T10:00:00Z', kg: 100 }, { date: '2026-12-03T10:00:00Z', kg: 95 }])!.weeks, 1);
+});
+test('Rutina: cada ejercicio se lee como una frase', () => {
+  assert.equal(routineLine({ sets: 3, repMin: 8, repMax: 10 }, 120), '3 series de 8 a 10 · descanso 2:00');
+  assert.equal(routineLine({ sets: 1, repMin: 5, repMax: 5 }, 90), '1 serie de 5 · descanso 1:30');
+});
+
+// ── Rol ──
+test('Rol: sin gimnasio, el código es opcional para entrenar y obligatorio para ser entrenador', () => {
+  const entreno = roleStep('entreno', null);
+  assert.equal(entreno.kind, 'codigo');
+  assert.equal(canContinue(entreno, '', ''), true);
+  const coach = roleStep('entrenador', null);
+  assert.equal(canContinue(coach, '', ''), false);
+  assert.equal(canContinue(coach, 'ABCD234X', ''), true);
+  const dueno = roleStep('dueno', null);
+  assert.equal(canContinue(dueno, '', ''), false);
+  assert.equal(canContinue(dueno, '', 'Titán'), true);
+});
+test('Rol: dentro de un gimnasio, cambiar exige lo que toca', () => {
+  const miembro = { name: 'Titán', role: 'member' as const };
+  assert.equal(roleStep('entreno', miembro).kind, 'listo');
+  assert.equal(roleStep('entrenador', miembro).kind, 'codigo');
+  const crear = roleStep('dueno', miembro);
+  assert.ok(crear.kind === 'bloqueado' && crear.leave);
+  const dueno = { name: 'Titán', role: 'owner' as const };
+  const dejar = roleStep('entreno', dueno);
+  assert.ok(dejar.kind === 'bloqueado' && !dejar.leave, 'el dueño no puede salirse: primero pasa el gimnasio');
+  assert.equal(currentRole({ name: 'Titán', role: 'trainer' }), 'entrenador');
 });
 
 console.log(`\n${passed} pruebas pasaron`);

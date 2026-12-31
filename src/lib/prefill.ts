@@ -1,18 +1,21 @@
 export type SetType = 'normal' | 'warmup' | 'drop' | 'failure';
 
-// La aproximación va de última: al marcarla, la serie se pasa a la fila de aproximación.
 export const SET_TYPES: SetType[] = ['normal', 'drop', 'failure', 'warmup'];
 
 export const SET_TYPE_LABEL: Record<SetType, { short: string; long: string }> = {
   normal: { short: '', long: 'Normal' },
   warmup: { short: 'A', long: 'Aproximación' },
-  drop: { short: 'D', long: 'Drop set' },
+  drop: { short: 'D', long: 'Descendente' },
   failure: { short: 'F', long: 'Al fallo' },
 };
 
-export function nextSetType(t: SetType): SetType {
-  return SET_TYPES[(SET_TYPES.indexOf(t) + 1) % SET_TYPES.length];
-}
+/** Qué significa cada tipo, en una frase (se muestra al elegirlo). */
+export const SET_TYPE_HELP: Record<SetType, string> = {
+  normal: 'Una serie de trabajo como cualquiera.',
+  warmup: 'Más liviana, para llegar listo al peso de trabajo. No cuenta para tus récords.',
+  drop: 'Bajas el peso y sigues sin descansar.',
+  failure: 'Hiciste todas las que pudiste: no salía ni una más.',
+};
 
 export type PrevSet = { type: SetType; weightKg: number | null; reps: number | null };
 export type DraftSet = { type: SetType; weightKg: number | null; reps: number | null };

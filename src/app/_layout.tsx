@@ -7,13 +7,14 @@ import * as SplashScreen from 'expo-splash-screen';
 import { SQLiteProvider } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
+import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { migrate } from '@/db/schema';
 import { RestTimerProvider, setupNotifications } from '@/state/rest-timer';
 import { SettingsProvider, useSettings } from '@/state/settings';
 import { SyncProvider, useSync } from '@/sync/provider';
-import { colors, fonts } from '@/theme';
+import { colors, column, fonts } from '@/theme';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { loadCatalog } from '@/gym/catalog';
 
@@ -25,6 +26,9 @@ async function initDb(db: SQLiteDatabase) {
 }
 
 SplashScreen.preventAutoHideAsync();
+
+// En el navegador, al recargar una pantalla interna, la flecha de volver lleva al inicio.
+export const unstable_settings = Platform.OS === 'web' ? { initialRouteName: '(tabs)' } : {};
 
 const navTheme = {
   ...DarkTheme,
@@ -86,10 +90,11 @@ export default function RootLayout() {
                   headerTintColor: colors.ink,
                   headerTitleStyle: { fontFamily: fonts.sansBold },
                   headerShadowVisible: false,
-                  contentStyle: { backgroundColor: colors.carbon },
+                  // En el computador el contenido no se estira: queda centrado y legible.
+                  contentStyle: { backgroundColor: colors.carbon, ...(Platform.OS === 'web' ? column : null) },
                   headerBackButtonDisplayMode: 'minimal',
                 }}>
-                <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+                <Stack.Screen name="(tabs)" options={{ headerShown: false, contentStyle: { backgroundColor: colors.carbon } }} />
                 <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
                 <Stack.Screen name="bienvenida" options={{ headerShown: false, gestureEnabled: false, animation: 'fade' }} />
                 <Stack.Screen name="auth-callback" options={{ headerShown: false }} />
@@ -110,7 +115,7 @@ export default function RootLayout() {
                 <Stack.Screen name="sesion/[id]" options={{ title: 'Entreno' }} />
                 <Stack.Screen name="gimnasio" options={{ title: 'Barra y discos' }} />
                 <Stack.Screen name="progreso/[id]" options={{ title: '' }} />
-                <Stack.Screen name="cuerpo/index" options={{ title: 'Medidas y peso' }} />
+                <Stack.Screen name="cuerpo/index" options={{ title: 'Peso y medidas' }} />
                 <Stack.Screen name="cuerpo/registrar" options={{ title: 'Registrar medidas', presentation: 'modal' }} />
                 <Stack.Screen name="cuerpo/fotos" options={{ title: 'Fotos de progreso' }} />
                 <Stack.Screen name="cuerpo/camara" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
@@ -118,9 +123,15 @@ export default function RootLayout() {
                 <Stack.Screen name="cuerpo/reporte" options={{ title: '' }} />
                 <Stack.Screen name="logros" options={{ title: '' }} />
                 <Stack.Screen name="mes" options={{ title: 'Tu mes' }} />
-                <Stack.Screen name="historial" options={{ title: 'Historial' }} />
-                <Stack.Screen name="cuenta" options={{ title: 'Cuenta y nube' }} />
-                <Stack.Screen name="mi-gym" options={{ title: 'Gimnasio' }} />
+                <Stack.Screen name="historial" options={{ title: 'Entrenos anteriores' }} />
+                <Stack.Screen name="musculos" options={{ title: 'Músculos de la semana' }} />
+                <Stack.Screen name="cuenta" options={{ title: 'Tu cuenta' }} />
+                <Stack.Screen name="mi-gym" options={{ title: 'Mi gimnasio' }} />
+                <Stack.Screen name="rol" options={{ title: '' }} />
+                <Stack.Screen name="nueva-rutina" options={{ title: 'Nueva rutina' }} />
+                <Stack.Screen name="ajustes/entreno" options={{ title: 'Mi entreno' }} />
+                <Stack.Screen name="ajustes/avisos" options={{ title: 'Descanso y avisos' }} />
+                <Stack.Screen name="ajustes/datos" options={{ title: 'Mis datos' }} />
                 <Stack.Screen name="miembro/[id]" options={{ title: '' }} />
                 <Stack.Screen name="miembro/rutina" options={{ title: 'Rutina para el miembro' }} />
                 <Stack.Screen name="biblioteca/index" options={{ title: 'Ejercicios del gimnasio' }} />

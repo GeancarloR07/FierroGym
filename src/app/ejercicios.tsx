@@ -54,7 +54,7 @@ export default function Ejercicios() {
         <TextInput
           value={q}
           onChangeText={setQ}
-          placeholder="Busca: sentadilla, bench press, polea…"
+          placeholder="Busca: sentadilla, pecho, polea…"
           placeholderTextColor={colors.inkMuted}
           style={styles.input}
           autoCorrect={false}

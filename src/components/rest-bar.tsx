@@ -1,19 +1,17 @@
 import { StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { formatClock } from '@/lib/rest';
 import { useRestTimer } from '@/state/rest-timer';
 import { colors, radius, spacing } from '@/theme';
 import { Button, Txt } from './ui';
 
-/** Barra fija abajo mientras corre el descanso. Color `descanso`, nunca brasa. */
+/** Mientras corre el descanso, encima del botón principal. Color `descanso`, nunca brasa. */
 export function RestBar() {
   const { rest, remaining, adjust, skip } = useRestTimer();
-  const insets = useSafeAreaInsets();
   if (!rest) return null;
   const progress = rest.total > 0 ? remaining / rest.total : 0;
   return (
-    <View style={[styles.wrap, { paddingBottom: insets.bottom + spacing[2] }]} accessibilityLiveRegion="polite">
+    <View style={styles.wrap} accessibilityLiveRegion="polite">
       <View style={styles.track}>
         <View style={[styles.fill, { width: `${Math.max(0, Math.min(1, progress)) * 100}%` }]} />
       </View>
@@ -26,7 +24,7 @@ export function RestBar() {
         </View>
         <Button title="−15" onPress={() => adjust(-15)} accessibilityLabel="Quitar 15 segundos" style={styles.small} />
         <Button title="+15" onPress={() => adjust(15)} accessibilityLabel="Sumar 15 segundos" style={styles.small} />
-        <Button title="Saltar" variant="ghost" onPress={skip} />
+        <Button title="Saltar" onPress={skip} accessibilityLabel="Saltar el descanso" style={styles.small} />
       </View>
     </View>
   );
@@ -35,10 +33,9 @@ export function RestBar() {
 const styles = StyleSheet.create({
   wrap: {
     backgroundColor: colors.yunque,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    paddingHorizontal: spacing[4],
-    paddingTop: spacing[2],
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing[3],
+    paddingVertical: spacing[2],
   },
   track: { height: 4, backgroundColor: colors.acero, borderRadius: radius.sm, overflow: 'hidden' },
   fill: { height: 4, backgroundColor: colors.descanso },

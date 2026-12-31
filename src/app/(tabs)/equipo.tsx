@@ -94,7 +94,7 @@ export default function Equipo() {
       </Txt>
       <View style={{ flexDirection: 'row', gap: spacing[2], paddingHorizontal: spacing[4], paddingTop: spacing[3] }}>
         <Button title="Ejercicios y videos" icon="video" onPress={() => router.push('/biblioteca')} style={{ flex: 1 }} />
-        <Button title="Códigos" icon="key" onPress={() => router.push('/mi-gym')} style={{ flex: 1 }} />
+        <Button title="Invitar" icon="key" onPress={() => router.push('/mi-gym')} style={{ flex: 1 }} />
       </View>
       {error ? (
         <Card tone="brasa" style={{ margin: spacing[4] }}>
@@ -103,12 +103,12 @@ export default function Equipo() {
         </Card>
       ) : null}
       {list && list.length === 0 ? (
-        <Empty title="Todavía no hay miembros" detail="Comparte el código de tu gimnasio: cada persona lo escribe en Fierro → Ajustes → Cuenta → Gimnasio.">
+        <Empty title="Todavía no hay miembros" detail="Comparte el código de tu gimnasio: cada persona lo escribe al registrarse, o en Perfil → Mi gimnasio.">
           <Button title="Ver el código" variant="primary" onPress={() => router.push('/mi-gym')} />
         </Empty>
       ) : null}
 
-      <Group title="Necesitan atención" items={attention} />
+      <Group title="Para estar pendiente" items={attention} />
       <Group title="Van bien" items={good} />
       <Group title="Todos los demás" items={rest} />
     </TabScreen>

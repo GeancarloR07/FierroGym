@@ -73,14 +73,15 @@ export async function allRecords(db: SQLiteDatabase): Promise<RecordItem[]> {
   return out.sort((a, b) => (a.date < b.date ? 1 : -1));
 }
 
-export type TrainedExercise = { exerciseId: string; sessions: number; lastDate: string; best: number; trend: number[] };
+export type TrainedExercise = { exerciseId: string; sessions: number; lastDate: string; best: number; trend: number[]; points: { date: string; kg: number }[] };
 
 export async function trainedExercises(db: SQLiteDatabase): Promise<TrainedExercise[]> {
   const sessions = groupSessions(await doneSets(db));
   const out: TrainedExercise[] = [];
   for (const [exerciseId, list] of sessions) {
-    const trend = list.map((s) => bestOf(s.sets)?.e1rm ?? 0).filter((v) => v > 0);
-    out.push({ exerciseId, sessions: list.length, lastDate: list.at(-1)!.date, best: Math.max(0, ...trend), trend: trend.slice(-8) });
+    const points = list.map((s) => ({ date: s.date, kg: bestOf(s.sets)?.e1rm ?? 0 })).filter((p) => p.kg > 0);
+    const trend = points.map((p) => p.kg);
+    out.push({ exerciseId, sessions: list.length, lastDate: list.at(-1)!.date, best: Math.max(0, ...trend), trend: trend.slice(-8), points: points.slice(-40) });
   }
   return out.sort((a, b) => (a.lastDate < b.lastDate ? 1 : -1));
 }

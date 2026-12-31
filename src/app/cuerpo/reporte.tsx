@@ -37,7 +37,7 @@ export default function Reporte() {
       <View style={{ flexDirection: 'row', padding: spacing[4], gap: spacing[3] }}>
         <Stat label="Entrenos" value={String(r.workouts)} />
         <Stat label="Series" value={String(r.sets)} />
-        <Stat label={`Volumen (${unit})`} value={formatNumber(Math.round(fromKg(r.volumeKg, unit) / 1000)) + ' mil'} />
+        <Stat label={`Peso total (${unit})`} value={formatNumber(Math.round(fromKg(r.volumeKg, unit) / 1000)) + ' mil'} />
       </View>
 
       {bestRecords.length ? (
