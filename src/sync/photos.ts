@@ -55,8 +55,10 @@ export async function syncPhotos(db: SQLiteDatabase, files: FileTransport, userI
 export function deleteLocalPhotoFiles() {
   if (Platform.OS === 'web') return;
   try {
-    const dir = new Directory(Paths.document, 'fotos');
-    if (dir.exists) dir.delete();
+    for (const name of ['fotos', 'comidas']) {
+      const dir = new Directory(Paths.document, name);
+      if (dir.exists) dir.delete();
+    }
   } catch {
     // si no se pudo, no impide cerrar sesión
   }

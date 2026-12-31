@@ -26,7 +26,7 @@ export default function VideoMiembro() {
   const gym = currentGym();
   const ex = getExercise(exercise, v);
   const detail = cachedMember(member);
-  const first = (detail?.profile?.name ?? 'el miembro').split(' ')[0];
+  const first = detail?.profile?.name?.split(' ')[0] ?? 'esta persona';
 
   if (!gym || !ex || !detail) {
     return <Txt style={{ padding: spacing[6], color: colors.inkMuted }}>Abre primero la ficha del miembro.</Txt>;

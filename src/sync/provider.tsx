@@ -9,15 +9,17 @@ import { AppState, Platform } from 'react-native';
 import { CLOUD_ENABLED } from './config';
 import { getLocal, pendingCount, setLocal, syncOnce, wipeLocal } from './engine';
 import { notifyRemoteChange, onLocalChange } from './events';
+import { syncMealPhotos } from './meal-photos';
 import { deleteLocalPhotoFiles, syncPhotos } from './photos';
 import { mediaPaths } from '@/data/exercises';
 import { clearCatalog, loadCatalog, syncBase, syncCatalog } from '@/gym/catalog';
 import { deleteLocalGymMedia, prefetchGymMedia, pruneGymMedia } from '@/gym/media';
 import { clearDraft } from '@/nutrition/draft';
+import { mealPhotoFiles } from '@/nutrition/photo';
 import { refreshMealReminders } from '@/nutrition/reminders';
 import { clearNutrition, syncNutrition } from '@/nutrition/state';
 import { cancelAllReminders } from '@/state/reminders';
-import { cloud, friendlyError, supabase, supabaseFiles, supabaseTransport } from './supabase';
+import { cloud, friendlyError, supabase, supabaseFiles, supabaseTransport, removeMealFolder, supabaseMealFiles } from './supabase';
 
 export type Membership = {
   gym_id: string;
@@ -147,6 +149,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         notifyRemoteChange();
       }
       await syncPhotos(db, supabaseFiles, s.user.id);
+      await syncMealPhotos(db, supabaseMealFiles, mealPhotoFiles, s.user.id).catch(() => {}); // una foto que falla no detiene lo demás
       await refreshMembership();
       await refreshCatalog();
       const [last, name, pending] = await Promise.all([getLocal(db, 'sync_last_at'), getLocal(db, 'sync_display_name'), pendingCount(db)]);
@@ -337,6 +340,9 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       const { error } = await sb.storage.from('fotos').remove(paths.slice(i, i + 100));
       if (error) throw new Error(friendlyError(error));
     }
+    await removeMealFolder(s.user.id).catch((e) => {
+      throw new Error(friendlyError(e));
+    });
     await cloud.rpc('delete_my_account');
     await sb.auth.signOut({ scope: 'local' }).catch(() => {});
     deleteLocalPhotoFiles();

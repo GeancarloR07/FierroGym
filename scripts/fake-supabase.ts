@@ -147,6 +147,7 @@ async function main() {
         const [bucket, folder] = key.split('/');
         if (!uid) return false;
         if (bucket === 'fotos') return folder === uid;
+        if (bucket === 'nutricion') return !!(await pg.rpc(uid, 'storage_see_meals', { p_folder: folder }));
         return !!(await pg.rpc(uid, 'storage_gym_member', { p_gym: folder }));
       };
       const canWrite = async (key: string) => {
@@ -155,19 +156,20 @@ async function main() {
         if (bucket === 'fotos') return folder === uid;
         if (bucket === 'catalogo') return !!(await pg.rpc(uid, 'is_platform_admin')) && /^[A-Za-z0-9_-]{1,80}\/[0-9]{10,16}-[a-z0-9]{6,12}\.(mp4|mov|jpg)$/.test(key.slice(9));
         const name = key.slice(bucket.length + 1);
+        if (bucket === 'nutricion') return !!(await pg.rpc(uid, 'storage_add_meals', { p_folder: folder })) && /^[0-9a-f-]{36}\/[0-9]{4}-[0-9]{2}-[0-9]{2}\/[0-9]{10,16}-[a-z0-9]{6,12}\.jpg$/.test(name);
         return !!(await pg.rpc(uid, 'storage_gym_staff', { p_gym: folder })) && /^[0-9a-f-]{36}\/[A-Za-z0-9_-]{1,80}\/[0-9]{10,16}-[a-z0-9]{6,12}\.(mp4|mov|jpg)$/.test(name);
       };
       const TYPES: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', mp4: 'video/mp4', mov: 'video/quicktime' };
       // "catalogo" es de lectura pública (0008).
       const pub = path.match(/^\/storage\/v1\/object\/public\/(catalogo\/.+)$/);
       if (pub && req.method === 'GET') return files.has(pub[1]) ? send(200, files.get(pub[1]), TYPES[pub[1].split('.').pop()!]) : send(404, { message: 'not found' });
-      const obj = path.match(/^\/storage\/v1\/object\/((?:fotos|gimnasio|catalogo)\/.+)$/);
+      const obj = path.match(/^\/storage\/v1\/object\/((?:fotos|gimnasio|catalogo|nutricion)\/.+)$/);
       if (obj && (req.method === 'POST' || req.method === 'PUT')) {
         if (!(await canWrite(obj[1]))) return send(403, { statusCode: '403', error: 'Unauthorized', message: 'new row violates row-level security policy' });
         files.set(obj[1], raw);
         return send(200, { Key: obj[1], Id: randomUUID() });
       }
-      const sign = path.match(/^\/storage\/v1\/object\/sign\/((?:fotos|gimnasio)\/.+)$/);
+      const sign = path.match(/^\/storage\/v1\/object\/sign\/((?:fotos|gimnasio|nutricion)\/.+)$/);
       if (sign && req.method === 'POST') {
         if (!(await canRead(sign[1])) || !files.has(sign[1])) return send(400, { statusCode: '404', error: 'not_found', message: 'Object not found' });
         const t = randomUUID();
@@ -178,9 +180,17 @@ async function main() {
         const f = tokens.get(`f:${url.searchParams.get('token')}`);
         return f && files.has(f) ? send(200, files.get(f), TYPES[f.split('.').pop()!] ?? 'application/octet-stream') : send(404, { message: 'not found' });
       }
-      const del = path.match(/^\/storage\/v1\/object\/(fotos|gimnasio|catalogo)$/);
+      // Lista de una carpeta (solo la propia): la usa el borrado de la cuenta.
+      const ls = path.match(/^\/storage\/v1\/object\/list\/(nutricion|fotos)$/);
+      if (ls && req.method === 'POST') {
+        const prefix = `${String(json().prefix ?? '').replace(/\/$/, '')}/`;
+        if (!uid || prefix.split('/')[0] !== uid) return send(200, []);
+        const names = new Set([...files.keys()].filter((k) => k.startsWith(`${ls[1]}/${prefix}`)).map((k) => k.slice(ls[1].length + 1 + prefix.length).split('/')[0]));
+        return send(200, [...names].map((name) => ({ name, id: null })));
+      }
+      const del = path.match(/^\/storage\/v1\/object\/(fotos|gimnasio|catalogo|nutricion)$/);
       if (del && req.method === 'DELETE') {
-        for (const p of json().prefixes ?? []) if (await canWrite(`${del[1]}/${p}`)) files.delete(`${del[1]}/${p}`);
+        for (const p of json().prefixes ?? []) if (del[1] === 'nutricion' ? p.split('/')[0] === uid : await canWrite(`${del[1]}/${p}`)) files.delete(`${del[1]}/${p}`);
         return send(200, []);
       }
 

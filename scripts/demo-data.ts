@@ -55,7 +55,7 @@ export async function seedDemo(pg: TestServer, ids: Record<keyof typeof DEMO_USE
       });
     }
     const at = now - week * 7 * DAY;
-    t.body_measurements.push({ id: randomUUID(), measured_at: iso(at), weight_kg: 82 - (5 - week) * 0.4, created_at: iso(at), updated_at: iso(at), deleted_at: null });
+    t.body_measurements.push({ id: randomUUID(), measured_at: iso(at), weight_kg: [82, 80.7, 80.6, 80.7, 80.5, 80.6][5 - week], created_at: iso(at), updated_at: iso(at), deleted_at: null });
   }
   // Alimentación activa para Leo, con sus datos llenos. Sara (nuevo) la tiene sin activar.
   t.nutrition_intake = [{
@@ -82,7 +82,10 @@ export async function seedDemo(pg: TestServer, ids: Record<keyof typeof DEMO_USE
     });
     days.push({ date, water_ml: 1750 + (d % 4) * 500, supplements: d % 6 ? '["s1"]' : '[]', hunger: null, energy: null, note: null, updated_at: at });
   }
-  await ready(ids.miembro, { nutrition_logs: logs, nutrition_days: days });
+  // Lo que contó las semanas pasadas (la última queda sin responder, para probarlo un domingo, lunes o martes).
+  const monday = new Date(now - 5 * 3600000 - ((new Date(now - 5 * 3600000).getUTCDay() + 6) % 7) * DAY).getTime();
+  const checkins = [[14, 80.6, 3, 'Me costó el fin de semana'], [21, 80.7, 4, null]].map(([ago, weight_kg, feeling, note]) => ({ week: new Date(monday - Number(ago) * DAY).toISOString().slice(0, 10), weight_kg, feeling, note, updated_at: iso(now) }));
+  await ready(ids.miembro, { nutrition_logs: logs, nutrition_days: days, nutrition_checkins: checkins });
   // La autorización y el plan los fecha el servidor: aquí se corren hacia atrás para que haya historia que ver.
   await pg.db.exec('alter table nutrition_intake disable trigger nutrition_intake_guard');
   await pg.db.query('update nutrition_intake set consent_at = $1 where user_id = $2', [iso(now - 25 * DAY), ids.miembro]);

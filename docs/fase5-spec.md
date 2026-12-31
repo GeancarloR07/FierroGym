@@ -1,5 +1,7 @@
 # Fierro — Fase 5: especificación
 
+**Estado (30 de diciembre de 2026): todo está escrito, con pruebas automáticas, y revisado en el navegador. Falta aplicar las migraciones 0006 a 0010 y probar en celulares reales: ver [`pruebas.md`](pruebas.md).**
+
 Cuatro módulos nuevos. Se construyen **en este orden**, una fase a la vez, cada una con sus pruebas y sin romper lo que hay:
 
 | Fase | Módulo | Por qué en este orden |

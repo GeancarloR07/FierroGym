@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 
 import { FOODS, getFood, searchFoods, setGymFoods } from '../src/data/foods';
 import {
-  addMonths, allergenWarnings, bogotaDay, bumpPortion, changeGoal, compliance, dayText, dayTotals, defaultPortion, diffDays, fitOf, goalWarnings, inMeasure, isActive, kcalOf, mayBeAllergen, measureText, mondayOf, newDraft,
-  nutritionAlerts, portionText, readyDraft, restingKcal, sortMeals, suggestFor, suggestGoals, suggestRest, timeText, unevenOptions, type Food, type NutritionOverview, type PlanMeal,
+  addDays, addMonths, allergenWarnings, bogotaDay, bumpPortion, changeGoal, compliance, dayText, dayTotals, defaultPortion, diffDays, fitOf, goalWarnings, inMeasure, isActive, kcalOf, mayBeAllergen, measureText, mondayOf, newDraft,
+  mismatch, weightTrend, nutritionAlerts, portionText, readyDraft, restingKcal, sortMeals, suggestFor, suggestGoals, suggestRest, timeText, unevenOptions, type Food, type NutritionOverview, type PlanMeal,
 } from '../src/lib/nutrition';
 import {
   bogotaMinutes, currentMeal, dayProgress, foodsJson, goalsFor, marketList, marketText, matchOption, mealReminders, newFoods, pointsOf, proteinStreak, snapshot, weekOf, weightText, type MealLog,
+  checkinWeek, coachDays, followUp, logText, photoFor, photoTimes, readLogs,
 } from '../src/lib/nutrition-day';
 import { DEMO_PLAN } from './demo-plan';
 import { bucketOf, resolveMedia } from '../src/lib/media';
@@ -519,6 +520,66 @@ test('Alimentación: lo que se le avisa al entrenador', () => {
   assert.deepEqual(on({ points7: 0, days7: 2 }), [], 'muy pronto para regañar');
   assert.deepEqual([on({ consent: false }), on({ has_plan: false, meals: 0 })], [['Faltan sus datos de alimentación'], ['Falta su plan de alimentación']]);
   assert.deepEqual([compliance(null, 4, 7), compliance(5, 0, 7), compliance(40, 4, 7)], [null, null, 100]);
+});
+test('Alimentación: avisa cuando el peso no cuadra con lo que registra', () => {
+  const hoy = '2026-12-30';
+  const w = (...l: [number, number][]) => l.map(([ago, kg]) => ({ at: `${addDays(hoy, -ago)}T12:00:00Z`, kg }));
+  assert.equal(weightTrend(w([10, 80], [0, 79]), hoy), null, 'diez días es muy poco');
+  assert.equal(weightTrend(w([40, 80], [35, 80]), hoy), null, 'pesos viejos no dicen nada de hoy');
+  const t = weightTrend(w([28, 81], [26, 80], [14, 78], [1, 80.2], [0, 80.4]), hoy)!;
+  assert.deepEqual([t.from, Math.round(t.to * 10) / 10, t.days], [80.5, 80.3, 28], 'promedia los extremos');
+  const o = { goal: 'bajar' as const, meals: 4, days21: 21, points21: 80, weights: w([28, 80.6], [14, 80.7], [0, 80.5]) };
+  assert.equal(mismatch(o, hoy), 'el peso no baja hace 4 semanas');
+  assert.equal(mismatch({ ...o, weights: w([21, 80], [0, 81]) }, hoy), 'el peso sube hace 3 semanas');
+  assert.equal(mismatch({ ...o, weights: w([28, 82], [0, 80]) }, hoy), null, 'está bajando');
+  assert.equal(mismatch({ ...o, points21: 60 }, hoy), null, 'si no cumple, ya se sabe por qué');
+  assert.equal(mismatch({ ...o, days21: 15, points21: 60 }, hoy), null, 'todavía es pronto');
+  assert.equal(mismatch({ ...o, weights: [] }, hoy), null);
+  assert.deepEqual(
+    [mismatch({ ...o, goal: 'subir' }, hoy), mismatch({ ...o, goal: 'subir', weights: w([28, 80], [0, 81]) }, hoy), mismatch({ ...o, goal: 'mantener' }, hoy), mismatch({ ...o, goal: 'mantener', weights: w([28, 80], [0, 82]) }, hoy), mismatch({ ...o, goal: 'recomponer' }, hoy)],
+    ['el peso no sube hace 4 semanas', null, null, 'el peso sube hace 4 semanas', null],
+  );
+  const team: NutritionOverview = { ...o, user_id: 'x', until: '2027-02-01', active: true, consent: true, has_plan: true, days7: 7, points7: 26 };
+  assert.deepEqual(nutritionAlerts(team, hoy), [{ label: 'Cumple casi todo, pero el peso no baja hace 4 semanas', tone: 'brasa' }]);
+});
+test('Alimentación: la foto se pide solo hoy y solo donde el entrenador dijo', () => {
+  const req = { photo_mode: 'required' as const, photo_slots: ['almuerzo' as const] };
+  assert.deepEqual([photoFor(req, 'almuerzo', true), photoFor(req, 'cena', true), photoFor(req, 'almuerzo', false)], ['required', 'optional', 'off']);
+  assert.deepEqual([photoFor({ photo_mode: 'optional' }, 'cena', true), photoFor({}, 'cena', true)], ['optional', 'off']);
+  assert.equal(photoTimes('2026-12-30T17:40:00Z', '2026-12-30T17:41:00Z').replace(/\s/g, ' '), 'Tomada a las 12:40 p. m.');
+  assert.equal(photoTimes('2026-12-30T17:40:00Z', '2026-12-30T23:05:00Z').replace(/\s/g, ' '), 'Tomada a las 12:40 p. m. · llegó a las 6:05 p. m.');
+  assert.equal(photoTimes('2026-12-30T17:40:00Z', '2027-01-02T13:00:00Z').replace(/\s/g, ' '), 'Tomada a las 12:40 p. m. · llegó el 2 de enero de 2027 a las 8:00 a. m.');
+  assert.equal(photoTimes(null, null), '');
+});
+test('Alimentación: el domingo se pregunta cómo le fue, y hasta el martes si se le pasó', () => {
+  // 2026-12-27 es domingo.
+  const asks = (d: string) => checkinWeek(d, '2026-11-01');
+  assert.deepEqual(['2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30'].map(asks), [null, '2026-12-21', '2026-12-21', '2026-12-21', null]);
+  assert.deepEqual([checkinWeek('2026-12-27', '2026-12-26'), checkinWeek('2026-12-27', '2026-12-25')], [null, '2026-12-21'], 'recién empezando no se pregunta');
+});
+test('Alimentación: el entrenador ve cuánto cumple y qué pasó cada día', () => {
+  const hoy = '2026-12-30';
+  const food = [{ foods: [{ id: 'arroz-blanco', g: 100 }] }, { foods: [{ id: 'papa', g: 100 }] }];
+  const meals: PlanMeal[] = [{ slot: 'cena', time: '20:00', options: food }, { slot: 'almuerzo', time: '12:30', options: food }];
+  const plan = { meals, supplements: [{ id: 's1', name: 'Creatina' }], created_at: '2026-12-25T12:00:00Z' };
+  const row = (date: string, slot: string, status: 'ok' | 'swap' | 'skip', option: number | null = null, foods: string | null = null) => ({ id: `${date}:${slot}`, date, slot, status, option, foods, kcal: 1, protein_g: 1, photo_path: null, taken_at: null, note: null });
+  const logs = readLogs([
+    row(hoy, 'almuerzo', 'ok', 0), row('2026-12-29', 'almuerzo', 'ok', 1), row('2026-12-29', 'cena', 'swap', null, '[{"id":"empanada","g":90}]'),
+    row('2026-12-28', 'almuerzo', 'skip'), row('2026-12-28', 'algo', 'ok', 0, '{roto'), row('2026-12-20', 'cena', 'ok', 0),
+  ]);
+  assert.deepEqual([logs[2].foods, logs[4].foods], [[{ id: 'empanada', g: 90 }], []]);
+  const days = [{ date: '2026-12-29', water_ml: 2500, supplements: '["s1","viejo"]' }, { date: hoy, water_ml: 9000, supplements: '["s1"]' }];
+  const f = followUp(plan, '2026-12-01', logs, days, hoy);
+  // Cinco días completos (25 al 29), dos comidas al día: 1 + 0,5 + 0 + 1 de 10.
+  assert.deepEqual([f.start, f.days, f.pct7, f.pct28, f.water, f.supplements, f.days21, f.points21], ['2026-12-25', 5, 25, 25, 500, 20, 5, 2.5]);
+  const nuevo = followUp(plan, hoy, logs, days, hoy);
+  assert.deepEqual([nuevo.pct7, nuevo.water, nuevo.supplements], [null, null, null], 'el primer día todavía no hay nota');
+  const list = coachDays(meals, logs, f.start, hoy, 28);
+  assert.deepEqual(list.map((d) => d.date), [hoy, '2026-12-29', '2026-12-28', '2026-12-27', '2026-12-26', '2026-12-25']);
+  assert.deepEqual([list[0].rows.length, list[1].rows.map((r) => r.slot), list[1].kept, list[3].rows.map((r) => r.log)], [1, ['almuerzo', 'cena'], 2, [null, null]]);
+  assert.deepEqual(list[2].rows.map((r) => [r.slot, !!r.meal, r.log?.status ?? null]), [['almuerzo', true, 'skip'], ['cena', true, null], ['algo', false, 'ok']]);
+  const says = (d: number, r: number, you = false) => logText(list[d].rows[r].meal, list[d].rows[r].log!, (id) => ({ empanada: 'Empanada' })[id], you);
+  assert.deepEqual([says(0, 0), says(1, 0), says(1, 1), says(2, 0), says(2, 0, true), says(1, 1, true)], ['Cumplió · opción A', 'Cumplió · opción B', 'Cambió: Empanada', 'No comió', 'No comiste', 'Cambiaste: Empanada']);
 });
 test('Alimentación: la calculadora da metas razonables para cada objetivo', () => {
   const leo = { kg: 80, cm: 176, age: 30, sex: 'm' as const, activity: 'ligera' as const };

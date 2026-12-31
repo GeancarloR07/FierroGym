@@ -51,7 +51,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Fierro usa la cámara para tus fotos de progreso y para que tu gimnasio grabe los videos de sus ejercicios.",
+          "cameraPermission": "Fierro usa la cámara para tus fotos de progreso, para las fotos de tus comidas si tu entrenador las pide y para que tu gimnasio grabe los videos de sus ejercicios.",
           "microphonePermission": false,
           "recordAudioAndroid": false
         }
@@ -60,7 +60,7 @@
         "expo-image-picker",
         {
           "photosPermission": "Fierro abre tu galería solo cuando eliges un video de ejercicio para tu gimnasio.",
-          "cameraPermission": "Fierro usa la cámara para tus fotos de progreso y para que tu gimnasio grabe los videos de sus ejercicios.",
+          "cameraPermission": "Fierro usa la cámara para tus fotos de progreso, para las fotos de tus comidas si tu entrenador las pide y para que tu gimnasio grabe los videos de sus ejercicios.",
           "microphonePermission": false
         }
       ],

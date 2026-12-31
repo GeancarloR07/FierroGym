@@ -1,19 +1,22 @@
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { ZoomIn } from 'react-native-reanimated';
 
 import { getFood } from '@/data/foods';
-import { clearMeal, getDay, listLogs, logMeal, saveDay, trainedOn } from '@/db/nutrition';
+import { clearMeal, getCheckin, getDay, listLogs, logPlanned, saveDay, trainedOn } from '@/db/nutrition';
 import { useCatalogVersion } from '@/gym/version';
-import { addDays, bogotaDay, dayText, portionText, slotName, sortMeals, thousands, timeText, totalsOf, weekdayText, type NutritionPlan, type PlanMeal, type Slot } from '@/lib/nutrition';
-import { bogotaMinutes, currentMeal, dayProgress, goalsFor, newFoods, proteinStreak, snapshot, weekOf, type DayProgress, type DayRow, type LogStatus, type MealLog, type WeekDay } from '@/lib/nutrition-day';
+import { addDays, bogotaDay, dayText, portionText, slotName, sortMeals, thousands, timeText, totalsOf, weekdayText, type NutritionPlan, type PhotoMode, type PlanMeal, type Slot } from '@/lib/nutrition';
+import { bogotaMinutes, checkinWeek, currentMeal, dayProgress, goalsFor, logText, photoFor, photoTimes, proteinStreak, weekOf, type DayProgress, type DayRow, type MealLog, type WeekDay } from '@/lib/nutrition-day';
 import { formatNumber } from '@/lib/units';
+import { dropMealPhoto } from '@/nutrition/photo';
 import { refreshMealReminders } from '@/nutrition/reminders';
+import { useNutrition } from '@/nutrition/state';
 import { useLoad } from '@/state/settings';
 import { colors, radius, spacing, TOUCH } from '@/theme';
+import { MealPhoto, PhotoViewer } from './meal-photo';
 import { Ring } from './ring';
 import { TabScreen } from './screen';
 import { afterClose, Sheet } from './sheet';
@@ -32,11 +35,26 @@ export function FoodDay({ plan, children }: { plan: NutritionPlan; children?: Re
   const [open, setOpen] = useState<Slot | null>(null);
   const [menu, setMenu] = useState<MealLog | null>(null);
   const [celebrate, setCelebrate] = useState(false);
+  const [photo, setPhoto] = useState<MealLog | null>(null);
+  const { access } = useNutrition();
+  const week = checkinWeek(today, bogotaDay(Date.parse(plan.created_at)));
   const { data, reload } = useLoad(async () => {
     refreshMealReminders(db);
-    const [logs, day, trained] = await Promise.all([listLogs(db, addDays(today, -90), today), getDay(db, date), trainedOn(db, date)]);
-    return { date, logs, day, trained };
-  }, [db, date, today]);
+    const [logs, day, trained, checkin] = await Promise.all([listLogs(db, addDays(today, -90), today), getDay(db, date), trainedOn(db, date), week ? getCheckin(db, week) : null]);
+    return { date, logs, day, trained, checkin: !!checkin };
+  }, [db, date, today, week]);
+
+  // Pico y final: cuando se cierra el día (con un botón o con la foto), la app lo celebra una vez.
+  const complete = data?.date === date ? dayProgress(plan.meals, data.logs.filter((l) => l.date === date)).complete : null;
+  const seen = useRef<{ date: string; complete: boolean } | null>(null);
+  useEffect(() => {
+    if (complete == null) return;
+    if (date === today && complete && seen.current?.date === date && !seen.current.complete) {
+      setCelebrate(true);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    }
+    seen.current = { date, complete };
+  }, [complete, date, today]);
 
   const title = back === 0 ? 'Hoy' : back === 1 ? 'Ayer' : weekdayText(date);
   const right = (
@@ -57,22 +75,15 @@ export function FoodDay({ plan, children }: { plan: NutritionPlan; children?: Re
   for (const l of data.logs) if (l.status !== 'skip') protein[l.date] = (protein[l.date] ?? 0) + (l.protein_g ?? 0);
   const streak = proteinStreak(protein, Math.min(plan.protein_g, plan.rest_day?.protein_g ?? plan.protein_g), today);
 
-  async function register(meal: PlanMeal, status: LogStatus, option: number | null) {
-    const foods = status === 'skip' ? [] : meal.options[option ?? 0].foods;
-    const snap = snapshot(foods, getFood);
-    await logMeal(db, { date, slot: meal.slot, status, option: status === 'skip' ? null : option, foods: snap.foods, kcal: status === 'skip' ? 0 : snap.kcal, protein_g: status === 'skip' ? 0 : snap.protein_g });
-    // Pico y final: al cerrar el día, la app lo celebra una vez.
-    const last = !p.complete && p.logged === p.total - 1 && !logs.some((l) => l.slot === meal.slot);
-    if (last && back === 0) {
-      setCelebrate(true);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    }
+  async function register(meal: PlanMeal, status: 'ok' | 'skip', option: number) {
+    await logPlanned(db, date, meal, status, option, getFood);
     setOpen(null);
     await reload();
     refreshMealReminders(db);
   }
   async function undo(l: MealLog) {
     await clearMeal(db, l.date, l.slot);
+    if (l.photo_path) dropMealPhoto(l.photo_path);
     setOpen(l.slot);
     await reload();
     refreshMealReminders(db);
@@ -105,11 +116,23 @@ export function FoodDay({ plan, children }: { plan: NutritionPlan; children?: Re
           const log = logs.find((l) => l.slot === m.slot);
           if (log) return <LoggedMeal key={m.slot} meal={m} log={log} onPress={() => setMenu(log)} />;
           if (m.slot === expanded) {
-            return <OpenMeal key={`${date}-${m.slot}`} meal={m} onLog={(s, o) => register(m, s, o)} onSwap={(o) => router.push({ pathname: '/nutricion/cambio', params: { date, slot: m.slot, option: String(o) } })} />;
+            return (
+              <OpenMeal key={`${date}-${m.slot}`} meal={m} photo={photoFor(access, m.slot, back === 0)} onLog={(s, o) => register(m, s, o)}
+                onPhoto={(o) => { setOpen(null); router.push({ pathname: '/nutricion/foto', params: { date, slot: m.slot, option: String(o) } }); }}
+                onSwap={(o) => router.push({ pathname: '/nutricion/cambio', params: { date, slot: m.slot, option: String(o) } })} />
+            );
           }
           return <PendingMeal key={m.slot} meal={m} onPress={() => setOpen(m.slot)} />;
         })}
       </View>
+
+      {week && !data.checkin ? (
+        <Card style={{ margin: spacing[4], marginBottom: 0 }}>
+          <Txt variant="subtitulo">¿Cómo te fue esta semana?</Txt>
+          <Txt>Cuéntale a tu entrenador en 20 segundos. Con eso te ajusta el plan.</Txt>
+          <Button title="Contarle" style={{ backgroundColor: colors.acero }} onPress={() => router.push({ pathname: '/nutricion/semana', params: { week } })} />
+        </Card>
+      ) : null}
 
       {plan.supplements.length ? (
         <>
@@ -142,11 +165,16 @@ export function FoodDay({ plan, children }: { plan: NutritionPlan; children?: Re
       <Sheet visible={!!menu} onClose={() => setMenu(null)} title={menu ? slotName(menu.slot) : ''}>
         {menu ? (
           <>
+            {menu.photo_path ? <LinkRow icon="camera" title="Ver la foto" onPress={() => { const l = menu; setMenu(null); afterClose(() => setPhoto(l)); }} /> : null}
+            {menu.status !== 'skip' && photoFor(access, menu.slot, menu.date === today) !== 'off' ? (
+              <LinkRow icon="camera" title={menu.photo_path ? 'Tomar otra foto' : 'Agregarle foto'} onPress={() => { const l = menu; setMenu(null); afterClose(() => router.push({ pathname: '/nutricion/foto', params: { date: l.date, slot: l.slot, attach: '1' } })); }} />
+            ) : null}
             <LinkRow icon="undo" title="Deshacer" detail="Vuelve a quedar pendiente" onPress={() => { const l = menu; setMenu(null); undo(l); }} />
             <LinkRow icon="swap" title={menu.status === 'skip' ? 'Sí comí algo' : 'Corregir lo que comí'} onPress={() => { const l = menu; setMenu(null); afterClose(() => router.push({ pathname: '/nutricion/cambio', params: { date: l.date, slot: l.slot, option: String(l.option ?? 0) } })); }} />
           </>
         ) : null}
       </Sheet>
+      {photo?.photo_path ? <PhotoViewer path={photo.photo_path} title={slotName(photo.slot)} detail={photoTimes(photo.taken_at, null)} visible onClose={() => setPhoto(null)} /> : null}
     </TabScreen>
   );
 }
@@ -179,14 +207,14 @@ function Water({ ml, goal, onChange }: { ml: number; goal: number; onChange: (ml
   );
 }
 
-/** La comida que toca: qué comer y tres salidas. El único botón naranja de la pantalla. */
-function OpenMeal({ meal, onLog, onSwap }: { meal: PlanMeal; onLog: (s: LogStatus, option: number | null) => Promise<void>; onSwap: (option: number) => void }) {
+/** La comida que toca: qué comer y tres salidas. El único botón naranja de la pantalla. Si el entrenador pide foto, el naranja es la cámara. */
+function OpenMeal({ meal, photo, onLog, onPhoto, onSwap }: { meal: PlanMeal; photo: PhotoMode; onLog: (s: 'ok' | 'skip', option: number) => Promise<void>; onPhoto: (option: number) => void; onSwap: (option: number) => void }) {
   const v = useCatalogVersion();
   const [at, setAt] = useState(0);
   const [busy, setBusy] = useState(false);
   const foods = meal.options[at]?.foods ?? [];
   const t = totalsOf(foods, (id) => getFood(id, v));
-  const go = async (s: LogStatus) => {
+  const go = async (s: 'ok' | 'skip') => {
     setBusy(true);
     await onLog(s, at);
     setBusy(false);
@@ -211,11 +239,19 @@ function OpenMeal({ meal, onLog, onSwap }: { meal: PlanMeal; onLog: (s: LogStatu
         ))}
       </View>
       {meal.note ? <Txt style={{ color: colors.inkMuted }}>{meal.note}</Txt> : null}
-      <Button title="Cumplí" icon="check" variant="primary" disabled={busy} onPress={() => go('ok')} accessibilityLabel={`Cumplí ${slotName(meal.slot).toLowerCase()}`} />
+      {photo === 'required' ? (
+        <Button title="Tomar foto" icon="camera" variant="primary" disabled={busy} onPress={() => onPhoto(at)} accessibilityLabel={`Tomar la foto de ${slotName(meal.slot).toLowerCase()} y marcarla cumplida`} />
+      ) : (
+        <View style={{ flexDirection: 'row', gap: spacing[2] }}>
+          <Button title="Cumplí" icon="check" variant="primary" style={{ flex: 1 }} disabled={busy} onPress={() => go('ok')} accessibilityLabel={`Cumplí ${slotName(meal.slot).toLowerCase()}`} />
+          {photo === 'optional' ? <IconButton name="camera" label={`Cumplí ${slotName(meal.slot).toLowerCase()}, con foto`} style={{ backgroundColor: colors.acero, borderRadius: radius.md, width: TOUCH, height: TOUCH }} onPress={() => onPhoto(at)} /> : null}
+        </View>
+      )}
       <View style={{ flexDirection: 'row', gap: spacing[2] }}>
         <Button title="Cambié" icon="swap" style={{ flex: 1, backgroundColor: colors.acero }} onPress={() => onSwap(at)} />
         <Button title="No comí" icon="close" disabled={busy} style={{ flex: 1, backgroundColor: colors.acero }} onPress={() => go('skip')} />
       </View>
+      {photo === 'required' ? <Button title="Cumplí, pero sin foto" variant="ghost" disabled={busy} onPress={() => go('ok')} /> : null}
     </Card>
   );
 }
@@ -237,19 +273,21 @@ function PendingMeal({ meal, onPress }: { meal: PlanMeal; onPress: () => void })
 function LoggedMeal({ meal, log, onPress }: { meal: PlanMeal; log: MealLog; onPress: () => void }) {
   const v = useCatalogVersion();
   const skip = log.status === 'skip';
-  const letter = log.option != null && meal.options.length > 1 ? ` · opción ${LETTERS[log.option]}` : '';
-  const says = skip ? 'No comiste' : log.status === 'ok' ? `Cumplida${letter}` : log.option != null ? `Cumplida${letter}` : `Cambiaste: ${newFoods(meal, log).map((f) => getFood(f.id, v)?.name).filter(Boolean).join(', ')}`;
+  const says = logText(meal, log, (id) => getFood(id, v)?.name, true);
   return (
-    <Tap onPress={onPress} style={styles.meal} pressedStyle={{ backgroundColor: colors.acero }} accessibilityRole="button" accessibilityLabel={`${slotName(log.slot)}. ${says}. Corregir`}>
-      <View style={[styles.dot, { borderWidth: 0, backgroundColor: skip ? colors.acero : colors.brasa }]}>
-        <Icon name={skip ? 'close' : log.status === 'swap' && log.option == null ? 'swap' : 'check'} size={16} color={skip ? colors.inkMuted : colors.onBrasa} />
-      </View>
-      <View style={{ flex: 1 }}>
-        <Txt variant="bodyStrong" style={skip ? { color: colors.inkMuted } : undefined}>{slotName(log.slot)}</Txt>
-        <Txt variant="caption" numberOfLines={2}>{says}</Txt>
-      </View>
-      {skip ? null : <Txt style={{ color: colors.inkMuted, fontVariant: ['tabular-nums'] }}>{thousands(log.kcal ?? 0)} cal</Txt>}
-    </Tap>
+    <View style={styles.logged}>
+      <Tap onPress={onPress} style={[styles.meal, { flex: 1 }]} pressedStyle={{ backgroundColor: colors.acero }} accessibilityRole="button" accessibilityLabel={`${slotName(log.slot)}. ${says}. Corregir`}>
+        <View style={[styles.dot, { borderWidth: 0, backgroundColor: skip ? colors.acero : colors.brasa }]}>
+          <Icon name={skip ? 'close' : log.status === 'swap' && log.option == null ? 'swap' : 'check'} size={16} color={skip ? colors.inkMuted : colors.onBrasa} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Txt variant="bodyStrong" style={skip ? { color: colors.inkMuted } : undefined}>{slotName(log.slot)}</Txt>
+          <Txt variant="caption" numberOfLines={2}>{says}</Txt>
+        </View>
+        {skip ? null : <Txt style={{ color: colors.inkMuted, fontVariant: ['tabular-nums'] }}>{thousands(log.kcal ?? 0)} cal</Txt>}
+      </Tap>
+      {log.photo_path ? <MealPhoto path={log.photo_path} title={slotName(log.slot)} detail={photoTimes(log.taken_at, null)} size={48} /> : null}
+    </View>
   );
 }
 
@@ -309,6 +347,7 @@ const styles = StyleSheet.create({
   group: { marginHorizontal: spacing[4], backgroundColor: colors.yunque, borderRadius: radius.lg, overflow: 'hidden' },
   box: { width: 26, height: 26, borderRadius: radius.sm, borderWidth: 1.5, borderColor: colors.inkMuted, alignItems: 'center', justifyContent: 'center' },
   meal: { flexDirection: 'row', alignItems: 'center', gap: spacing[3], minHeight: 64, paddingHorizontal: spacing[4], paddingVertical: spacing[2], borderRadius: radius.lg, backgroundColor: colors.yunque, overflow: 'hidden' },
+  logged: { flexDirection: 'row', alignItems: 'center', borderRadius: radius.lg, backgroundColor: colors.yunque, overflow: 'hidden', paddingRight: spacing[2] },
   dot: { width: 28, height: 28, borderRadius: 14, borderWidth: 1.5, borderColor: colors.acero, alignItems: 'center', justifyContent: 'center' },
   water: { minHeight: TOUCH - 4, paddingHorizontal: spacing[4], borderRadius: radius.md, backgroundColor: colors.acero, alignItems: 'center', justifyContent: 'center' },
 });

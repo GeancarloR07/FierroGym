@@ -1,8 +1,10 @@
-# Fierro — fases 1 a 4
+# Fierro
 
 Registra. Sube. Repite. App para registrar el entreno en el gimnasio: series, repeticiones y peso con pocos toques y **sin necesidad de señal**.
 
 Hecha con Expo SDK 58, React Native 0.88, Expo Router, SQLite y Supabase (nube).
+
+**¿Vas a probar lo nuevo o a seguir en otro computador?** Empieza por [`docs/pruebas.md`](docs/pruebas.md).
 
 ## Probarla en tu celular (5 minutos)
 
@@ -100,7 +102,7 @@ Historial se movió a Progreso → Entrenos anteriores para dejarle espacio a la
 
 ### Supabase
 
-El proyecto ya trae el archivo `.env` con la URL y la clave **pública** de tu proyecto. La base de datos (`supabase/migrations/`) ya está aplicada en tu proyecto. Todas las tablas están cerradas y la app solo usa funciones que revisan quién llama. La contraseña de la base de datos y la clave secreta nunca van en la app.
+La app lee la URL y la clave **pública** del archivo `.env`, que no se sube a Git: se crea copiando `.env.example` (los dos valores están en `eas.json`). De la base de datos (`supabase/migrations/`) ya están aplicadas las migraciones 0001 a 0005; las demás se aplican como dice `docs/pruebas.md`. Todas las tablas están cerradas y la app solo usa funciones que revisan quién llama. La contraseña de la base de datos y la clave secreta nunca van en la app.
 
 Si borras el `.env`, la app funciona como antes: todo queda en el celular, sin nube.
 

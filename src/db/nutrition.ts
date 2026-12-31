@@ -1,8 +1,8 @@
 // Consultas de alimentación: lo que registra la persona en su celular.
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import type { Intake, PlanFood, Slot } from '@/lib/nutrition';
-import { foodsJson, type DayRow, type LogStatus, type MealLog } from '@/lib/nutrition-day';
+import type { Intake, Lookup, PlanFood, PlanMeal, Slot } from '@/lib/nutrition';
+import { foodsJson, snapshot, type DayRow, type LogStatus, type MealLog } from '@/lib/nutrition-day';
 import { track } from './repo';
 
 const now = () => new Date().toISOString();
@@ -63,11 +63,17 @@ export async function logMeal(db: SQLiteDatabase, l: { date: string; slot: Slot;
   await track(db, 'nutrition_logs', id, 'update');
 }
 
+/** Registra la comida como está en el plan, o que no la comió. */
+export async function logPlanned(db: SQLiteDatabase, date: string, meal: PlanMeal, status: 'ok' | 'skip', option: number, lookup: Lookup) {
+  const snap = status === 'skip' ? { foods: [], kcal: 0, protein_g: 0 } : snapshot(meal.options[option]?.foods ?? [], lookup);
+  await logMeal(db, { date, slot: meal.slot, status, option: status === 'skip' ? null : option, ...snap });
+}
+
 /** Deshacer: la comida vuelve a quedar pendiente. */
 export async function clearMeal(db: SQLiteDatabase, date: string, slot: Slot) {
   const id = `${date}:${slot}`;
   const t = now();
-  await db.runAsync('UPDATE nutrition_logs SET deleted_at = ?, updated_at = ? WHERE id = ?', t, t, id);
+  await db.runAsync('UPDATE nutrition_logs SET deleted_at = ?, updated_at = ?, photo_path = NULL, taken_at = NULL WHERE id = ?', t, t, id);
   await track(db, 'nutrition_logs', id, 'delete');
 }
 
@@ -90,4 +96,30 @@ export async function trainedOn(db: SQLiteDatabase, date: string): Promise<boole
   const from = new Date(Date.parse(`${date}T00:00:00-05:00`)).toISOString();
   const to = new Date(Date.parse(`${date}T00:00:00-05:00`) + 86400000).toISOString();
   return !!(await db.getFirstAsync('SELECT 1 FROM workouts WHERE deleted_at IS NULL AND started_at >= ? AND started_at < ? LIMIT 1', from, to));
+}
+
+/** Le pone la foto a una comida ya registrada. Devuelve la que tenía antes, para borrarla del celular. */
+export async function attachPhoto(db: SQLiteDatabase, date: string, slot: Slot, path: string, takenAt: string): Promise<string | null> {
+  const id = `${date}:${slot}`;
+  const prev = await db.getFirstAsync<{ photo_path: string | null }>('SELECT photo_path FROM nutrition_logs WHERE id = ?', id);
+  await db.runAsync('UPDATE nutrition_logs SET photo_path = ?, taken_at = ?, updated_at = ? WHERE id = ?', path, takenAt, now(), id);
+  await track(db, 'nutrition_logs', id, 'update');
+  return prev?.photo_path ?? null;
+}
+
+// ───────── Cómo le fue en la semana ─────────
+
+export type Checkin = { week: string; weight_kg: number | null; feeling: number | null; note: string | null };
+
+export async function getCheckin(db: SQLiteDatabase, week: string): Promise<Checkin | null> {
+  return db.getFirstAsync<Checkin>('SELECT week, weight_kg, feeling, note FROM nutrition_checkins WHERE week = ?', week);
+}
+
+export async function saveCheckin(db: SQLiteDatabase, c: Checkin) {
+  await db.runAsync(
+    `INSERT INTO nutrition_checkins (week, weight_kg, feeling, note, updated_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(week) DO UPDATE SET weight_kg = excluded.weight_kg, feeling = excluded.feeling, note = excluded.note, updated_at = excluded.updated_at`,
+    c.week, c.weight_kg, c.feeling, c.note, now(),
+  );
+  await track(db, 'nutrition_checkins', c.week, 'update');
 }

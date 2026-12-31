@@ -333,6 +333,74 @@ async function main() {
     assert.equal(await food.trainedOn(A, '2001-01-01'), false);
   });
 
+  await test('Fotos de comidas: suben una vez, reemplazar o deshacer borra la vieja y a los 30 días se van solas', async () => {
+    const photos = require('../src/sync/meal-photos') as typeof import('../src/sync/meal-photos');
+    const hoy = bogotaDay();
+    const nube = new Set<string>();
+    const celular = new Set<string>();
+    let caida = false;
+    let subidas = 0;
+    const files = {
+      upload: async (p: string) => { if (caida) throw new Error('sin señal'); subidas++; nube.add(p); },
+      remove: async (p: string) => { if (caida) throw new Error('sin señal'); nube.delete(p); },
+    };
+    const local = { uri: (f: string) => (celular.has(f) ? `file:///${f}` : null), remove: (f: string) => { celular.delete(f); } };
+    const sync = (today = hoy) => photos.syncMealPhotos(A, files, local, ana, today);
+    const take = async (slot: 'almuerzo' | 'cena', n: number) => {
+      const path = `${ana}/${hoy}/${1700000000000 + n}-abcd123${n}.jpg`;
+      celular.add(photos.localPhoto(path));
+      return { path, prev: await food.attachPhoto(A, hoy, slot, path, new Date().toISOString()) };
+    };
+    const uno = await take('almuerzo', 1);
+    assert.equal(uno.prev, null);
+    caida = true;
+    assert.equal(await sync(), 0, 'sin señal no pasa nada');
+    caida = false;
+    assert.deepEqual([await sync(), await sync(), subidas, [...nube]], [1, 0, 1, [uno.path]]);
+    // El servidor le pone la hora de llegada y el entrenador recibe la ruta.
+    await engine.syncOnce(A, transportFor(ana), ana);
+    type Seen = { logs: { slot: string; photo_path: string | null; taken_at: string | null; photo_received_at: string | null }[] };
+    const seen = async () => (await server.rpc<Seen>(coach, 'member_nutrition', { p_member: ana })).logs.find((l) => l.slot === 'almuerzo')!;
+    assert.deepEqual([(await seen()).photo_path, !!(await seen()).taken_at, !!(await seen()).photo_received_at], [uno.path, true, true]);
+    // Corregir la comida conserva la foto; tomar otra borra la anterior.
+    await food.logMeal(A, { date: hoy, slot: 'almuerzo', status: 'ok', option: 0, foods: [], kcal: 1, protein_g: 1 });
+    assert.equal((await food.listLogs(A, hoy, hoy)).find((l) => l.slot === 'almuerzo')!.photo_path, uno.path);
+    const dos = await take('almuerzo', 2);
+    assert.equal(dos.prev, uno.path);
+    await sync();
+    assert.deepEqual([[...nube], [...celular]], [[dos.path], [photos.localPhoto(dos.path)]]);
+    // Deshacer la comida también la borra.
+    const cena = await take('cena', 3);
+    await sync();
+    assert.ok(nube.has(cena.path));
+    await food.clearMeal(A, hoy, 'cena');
+    await sync();
+    assert.deepEqual([...nube], [dos.path]);
+    // Un celular nuevo no la vuelve a subir, y a los 31 días la borra aunque no la tenga.
+    await engine.syncOnce(A, transportFor(ana), ana);
+    const nuevo = await phone();
+    await engine.syncOnce(nuevo, transportFor(ana), ana);
+    const vacio = { uri: () => null, remove: () => {} };
+    assert.equal(await photos.syncMealPhotos(nuevo, files, vacio, ana, addDays(hoy, 30)), 0, 'el día 30 todavía está');
+    assert.equal(await photos.syncMealPhotos(nuevo, files, vacio, ana, addDays(hoy, 31)), 1);
+    assert.equal(nube.size, 0);
+    await engine.syncOnce(nuevo, transportFor(ana), ana);
+    assert.equal((await seen()).photo_path, null, 'la comida queda, la foto no');
+  });
+
+  await test('Cómo te fue esta semana: llega al entrenador y a otro celular', async () => {
+    const { mondayOf } = require('../src/lib/nutrition') as typeof import('../src/lib/nutrition');
+    const week = mondayOf(bogotaDay());
+    assert.equal(await food.getCheckin(A, week), null);
+    await food.saveCheckin(A, { week, weight_kg: 61.4, feeling: 2, note: 'Mucha hambre de noche' });
+    await engine.syncOnce(A, transportFor(ana), ana);
+    const nuevo = await phone();
+    await engine.syncOnce(nuevo, transportFor(ana), ana);
+    assert.deepEqual({ ...(await food.getCheckin(nuevo, week)) }, { week, weight_kg: 61.4, feeling: 2, note: 'Mucha hambre de noche' });
+    const seen = await server.rpc<{ checkins: { week: string; feeling: number }[] }>(coach, 'member_nutrition', { p_member: ana });
+    assert.deepEqual(seen.checkins.map((c) => [c.week, c.feeling]), [[week, 2]]);
+  });
+
   await test('El entrenador ve el progreso de Ana tal como entrenó', async () => {
     const o = await server.rpc<{ name: string; last_28: number; weekly_goal: number; unit: string }[]>(coach, 'gym_overview');
     const a = o.find((x) => x.name === 'Ana')!;
